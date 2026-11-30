@@ -158,8 +158,15 @@ public final class MacVM: Sendable {
     var knownHosts: String { scratch + "/known_hosts" }
     var archiveIn: String { scratch + "/in.tar" }
     var archiveOut: String { scratch + "/out.tar" }
-    /// The folder's copy in the VM, under the login's home.
-    static let remoteFolder = "~/mac-vm"
+    /// The folder's copy in the VM, under the login's home: `~/mac-vm/<the folder's own name>`. The name is kept
+    /// because a build can depend on it (rules_swift_package_manager names a local Swift package after its folder:
+    /// isomer's examples, whose `..` is the repository, broke as `~/mac-vm`).
+    static func remoteFolder(for folder: String) -> String {
+        let absolute = URL(fileURLWithPath: folder, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true))
+            .standardizedFileURL.path
+        let name = (absolute as NSString).lastPathComponent
+        return "~/mac-vm/" + shellQuote(name.isEmpty || name == "/" ? "work" : name)
+    }
 
     // MARK: - The step
 
@@ -271,8 +278,8 @@ public final class MacVM: Sendable {
         if !request.withGit { excluded.append("--exclude=./.git") }
         let packed = try await runner.run("tar", ["-cf", archiveIn] + excluded + ["-C", request.folder, "."], input: nil, output: .inherited)
         guard packed.status == 0 else { throw MacVMError("tar of \(request.folder) answered \(packed.status)") }
-        let folder = Self.remoteFolder
-        let sent = try await runner.run("ssh", ssh(lease) + ["rm -rf \(folder) && mkdir \(folder) && tar -xf - -C \(folder)"],
+        let folder = Self.remoteFolder(for: request.folder)
+        let sent = try await runner.run("ssh", ssh(lease) + ["rm -rf ~/mac-vm && mkdir -p \(folder) && tar -xf - -C \(folder)"],
                                         input: archiveIn, output: .inherited)
         guard sent.status == 0 else { throw MacVMError("copying \(request.folder) into \(lease.id) answered \(sent.status)") }
         try? FileManager.default.removeItem(atPath: archiveIn)
@@ -283,7 +290,7 @@ public final class MacVM: Sendable {
     /// with `..` or a leading `/` unless told otherwise.
     func copyBack(_ path: String, from lease: VMLease, into folder: String) async throws {
         let quoted = shellQuote(path)
-        let fetched = try await runner.run("ssh", ssh(lease) + ["cd \(Self.remoteFolder) && [ -e \(quoted) ] && tar -chf - \(quoted)"],
+        let fetched = try await runner.run("ssh", ssh(lease) + ["cd \(Self.remoteFolder(for: folder)) && [ -e \(quoted) ] && tar -chf - \(quoted)"],
                                            input: nil, output: .file(archiveOut))
         guard fetched.status == 0 else {
             log("::warning::mac-vm: nothing at \(path)")
@@ -305,7 +312,7 @@ public final class MacVM: Sendable {
         }
         let shell = (["env"] + environment + ["zsh", "-lc", shellQuote(request.command)]).joined(separator: " ")
         let session = request.desktop ? "sudo launchctl asuser \"$(id -u)\" sudo -u \"$(id -un)\" " : ""
-        return "cd \(Self.remoteFolder) && \(session)\(shell)"
+        return "cd \(Self.remoteFolder(for: request.folder)) && \(session)\(shell)"
     }
 
     /// Each pair `NAME=VALUE`, its name a shell variable's.

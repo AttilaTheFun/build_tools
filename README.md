@@ -153,6 +153,8 @@ mac-vm --env ISOMER_PROOF=1 --out out/review --out out/junit.xml -- tools/ci/pro
   with 128 plus the signal. Nimbus lends two macOS VMs to everyone at once, so a job holds one for as little as it can.
 - The folder (`--folder`, the current one unless named: the job's checkout and what it downloaded) is copied in as a
   tar, without `.bazelrc.user` (the runner's) and `.git` (`--git` keeps it: a quick proof reads the branch's history).
+  In the VM it is `~/mac-vm/<the folder's own name>`: a build can depend on the name (rules_swift_package_manager names
+  a local Swift package after its folder).
 - The command (the words after `--`, joined by spaces) runs in the VM's copy with `zsh -lc` (Homebrew's tools, Xcode)
   in the VM's desktop session (`launchctl asuser`: a window can show, a simulator can boot; `--no-desktop` runs over
   SSH alone), with each `--env NAME=VALUE` set.

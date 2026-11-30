@@ -90,6 +90,7 @@ func makeVM(_ runner: FakeRunner, log: Lines = Lines(), reachTries: Int = 3) -> 
         let runner = FakeRunner(vmHandler(command: 0))
         let vm = makeVM(runner)
         let request = MacVMRequest(command: "make test", folder: "/work", environment: ["A=1"], out: ["out/review"], label: "isomer apple-mac")
+        // The copy keeps the folder's name ("/work" here; a root folder's would be "work" too).
         let status = try await vm.run(request)
         #expect(status == 0)
 
@@ -99,7 +100,7 @@ func makeVM(_ runner: FakeRunner, log: Lines = Lines(), reachTries: Int = 3) -> 
                                        "--key=\(vm.scratch)/key.pub", "--label=isomer apple-mac"])
         #expect(calls[3].arguments == ["-cf", "\(vm.scratch)/in.tar", "--exclude=./.bazelrc.user", "--exclude=./.git", "-C", "/work", "."])
         #expect(calls[4].input == "\(vm.scratch)/in.tar")
-        #expect(calls[4].remote == "rm -rf ~/mac-vm && mkdir ~/mac-vm && tar -xf - -C ~/mac-vm")
+        #expect(calls[4].remote == "rm -rf ~/mac-vm && mkdir -p ~/mac-vm/'work' && tar -xf - -C ~/mac-vm/'work'")
         #expect(calls[5].output == .inherited)
         #expect(calls[6].output == .file("\(vm.scratch)/out.tar"))
         #expect(calls[7].arguments == ["-xf", "\(vm.scratch)/out.tar", "-C", "/work"])
@@ -174,13 +175,22 @@ func makeVM(_ runner: FakeRunner, log: Lines = Lines(), reachTries: Int = 3) -> 
 
     @Test func theRemoteCommandQuotesTheCommandAndItsEnvironment() {
         let vm = makeVM(FakeRunner(vmHandler()))
-        let request = MacVMRequest(command: "echo \"$HOME\" it's", environment: ["NAME=a b", "EMPTY=", "Q=it's"])
+        let request = MacVMRequest(command: "echo \"$HOME\" it's", folder: "/runner/_work/isomer/isomer",
+                                   environment: ["NAME=a b", "EMPTY=", "Q=it's"])
         #expect(vm.remoteCommand(request) == """
-            cd ~/mac-vm && sudo launchctl asuser "$(id -u)" sudo -u "$(id -un)" env NAME='a b' EMPTY='' Q='it'\\''s' zsh -lc 'echo "$HOME" it'\\''s'
+            cd ~/mac-vm/'isomer' && sudo launchctl asuser "$(id -u)" sudo -u "$(id -un)" env NAME='a b' EMPTY='' Q='it'\\''s' zsh -lc 'echo "$HOME" it'\\''s'
             """)
         var plain = request
         plain.desktop = false
-        #expect(vm.remoteCommand(plain).hasPrefix("cd ~/mac-vm && env NAME="))
+        #expect(vm.remoteCommand(plain).hasPrefix("cd ~/mac-vm/'isomer' && env NAME="))
+    }
+
+    @Test func theCopyKeepsTheFoldersName() {
+        #expect(MacVM.remoteFolder(for: "/runner/_work/isomer/isomer") == "~/mac-vm/'isomer'")
+        #expect(MacVM.remoteFolder(for: "/tmp/it's here/") == "~/mac-vm/'it'\\''s here'")
+        #expect(MacVM.remoteFolder(for: "/") == "~/mac-vm/'work'")
+        let here = (FileManager.default.currentDirectoryPath as NSString).lastPathComponent
+        #expect(MacVM.remoteFolder(for: ".") == "~/mac-vm/" + shellQuote(here))
     }
 
     @Test func gitIsCopiedOnlyWhenAsked() async throws {
