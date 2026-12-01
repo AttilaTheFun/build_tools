@@ -22,6 +22,11 @@ public struct BuildDescription: Sendable {
     /// False for a build copied unsigned (`--unsigned`, an experiment's): its line says `"signed": false`, and
     /// Applications lists such a line only in an experiment's release, never as an app's Alpha (NCH, #8's review).
     public var signed: Bool = true
+    /// An .ipa's devices: the SHA-256 (lowercase hex) of each upper-cased UDID its embedded profile lists, sorted, as
+    /// shireworks' release_assets.sh writes them (shireworks#675): which iPhones it installs on, so Applications on one
+    /// lists only the builds signed for it. Never the UDIDs themselves (a public repository's release carries the line).
+    /// Nil for any other package, or a profile listing no devices.
+    public var devices: [String]?
 
     /// Its line, as builds.json holds it: `urlSchemes` only where it has some (an Android app's always), `icon`
     /// only where there is one.
@@ -32,6 +37,7 @@ public struct BuildDescription: Sendable {
         if let icon { line["icon"] = icon }
         if !signed { line["signed"] = false }
         if !urlSchemes.isEmpty || platform == "android" { line["urlSchemes"] = urlSchemes }
+        if let devices, !devices.isEmpty { line["devices"] = devices }
         return line
     }
 
@@ -65,12 +71,22 @@ public struct BuildDescription: Sendable {
                                            variant: (info["BuildVariant"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Alpha",
                                            commit: Self.commit(commit), executableUUID: AppleBundle.executable(bundle).flatMap(executableUUID) ?? "",
                                            size: data.count, sha256: sha256(data), icon: nil, urlSchemes: schemes)
+        if platform == "ios" { description.devices = devices(ofApp: bundle) }
         if writesIcon, platform == "macos", let png = icon(of: bundle, info: info) {
             let iconName = assetName(app: app, version: version, platform: "icon", ext: "png")
             let iconPath = ((path as NSString).deletingLastPathComponent as NSString).appendingPathComponent(iconName)
             if (try? png.write(to: URL(fileURLWithPath: iconPath))) != nil { description.icon = iconName }
         }
         return description
+    }
+
+    /// An iPhone app's devices, as `devices` lists them: its embedded.mobileprovision's ProvisionedDevices, each
+    /// upper-cased and hashed; nil for none.
+    static func devices(ofApp bundle: String) -> [String]? {
+        let profile = (bundle as NSString).appendingPathComponent("embedded.mobileprovision")
+        guard let data = FileManager.default.contents(atPath: profile), let info = AppleProfile.plist(data),
+              let devices = info["ProvisionedDevices"] as? [String], !devices.isEmpty else { return nil }
+        return devices.map { sha256(Data($0.uppercased().utf8)) }.sorted()
     }
 
     /// The UUID of an executable (its LC_UUID: the arm64 slice of a fat one, else the first), upper case; nil where
