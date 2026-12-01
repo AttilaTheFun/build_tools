@@ -100,3 +100,29 @@ private let uuidText = "10111213-1415-1617-1819-1A1B1C1D1E1F"
     description.signed = false
     #expect(description.object["signed"] as? Bool == false && description.object["variant"] as? String == "AdHoc")
 }
+
+/// An iPhone app's line lists its profile's devices, hashed (shireworks#675: Applications on an iPhone lists only the
+/// builds signed for it); none for a profile without devices, or a Mac app.
+@Test func anIPhoneAppsLineListsItsProfilesDevicesHashed() throws {
+    let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("Lab-\(UUID().uuidString).app").path
+    try FileManager.default.createDirectory(atPath: bundle, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: bundle) }
+    let plist = try PropertyListSerialization.data(fromPropertyList: ["ProvisionedDevices": ["00008160-000aaaa", "00008101-000BBBB"]],
+                                                   format: .xml, options: 0)
+    // The profile's CMS envelope around its XML, as Apple's carries it.
+    try (Data([0x30, 0x80, 0x06, 0x09]) + plist + Data([0, 0])).write(to: URL(fileURLWithPath: bundle + "/embedded.mobileprovision"))
+    let devices = try #require(BuildDescription.devices(ofApp: bundle))
+    #expect(devices == [BuildDescription.sha256(Data("00008160-000AAAA".utf8)), BuildDescription.sha256(Data("00008101-000BBBB".utf8))].sorted())
+    var description = BuildDescription(file: "Lab-1-ios.ipa", bundleID: "com.example.Lab", app: "Lab", platform: "ios", version: "1",
+                                       buildNumber: "1", variant: "Alpha", commit: "", executableUUID: "", size: 1, sha256: "x",
+                                       icon: nil, urlSchemes: [])
+    #expect(description.object["devices"] == nil)
+    description.devices = devices
+    #expect(description.object["devices"] as? [String] == devices)
+    // A profile with no devices (an enterprise one), or none at all: nothing.
+    try (try PropertyListSerialization.data(fromPropertyList: ["ProvisionsAllDevices": true], format: .xml, options: 0))
+        .write(to: URL(fileURLWithPath: bundle + "/embedded.mobileprovision"))
+    #expect(BuildDescription.devices(ofApp: bundle) == nil)
+    try FileManager.default.removeItem(atPath: bundle + "/embedded.mobileprovision")
+    #expect(BuildDescription.devices(ofApp: bundle) == nil)
+}
