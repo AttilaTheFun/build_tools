@@ -248,7 +248,8 @@ struct Android: AsyncParsableCommand {
                 defer { try? FileManager.default.removeItem(atPath: signing) }
                 certificate = try await signer.sign(input, to: signing, keys: source)
                 var described = try await AndroidSigner.describe(signing, aapt2: aapt2, name: name, variant: variant, commit: commit)
-                described.file = BuildDescription.assetName(app: described.app, version: described.version, platform: "android", ext: "apk")
+                described.file = BuildDescription.assetName(app: described.app, version: described.version, platform: "android", ext: "apk",
+                                                            variant: described.variant)
                 path = (out as NSString).appendingPathComponent(described.file)
                 try? FileManager.default.removeItem(atPath: path)
                 try FileManager.default.moveItem(atPath: signing, toPath: path)

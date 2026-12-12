@@ -126,3 +126,39 @@ private let uuidText = "10111213-1415-1617-1819-1A1B1C1D1E1F"
     try FileManager.default.removeItem(atPath: bundle + "/embedded.mobileprovision")
     #expect(BuildDescription.devices(ofApp: bundle) == nil)
 }
+
+/// A release's draft holds its Alphas and its Production builds together (signed at once, 2026-12-12), so a variant
+/// that isn't Production is in its file's name; a Production build's name, and one whose variant isn't said, are as
+/// they always were. The icon's is shared.
+@Test func aVariantThatIsntProductionIsInTheAssetsName() {
+    #expect(BuildDescription.assetName(app: "Shireworks", version: "0.44.1", platform: "ios", ext: "ipa", variant: "Alpha")
+            == "Shireworks-0.44.1-ios-alpha.ipa")
+    #expect(BuildDescription.assetName(app: "Shireworks", version: "0.44.1", platform: "macos", ext: "zip", variant: "Alpha")
+            == "Shireworks-0.44.1-macos-alpha.zip")
+    #expect(BuildDescription.assetName(app: "P2PRC", version: "0.3.1", platform: "android", ext: "apk", variant: "AdHoc")
+            == "P2PRC-0.3.1-android-adhoc.apk")
+    #expect(BuildDescription.assetName(app: "Shireworks", version: "0.44.1", platform: "macos", ext: "dmg", variant: "Production")
+            == "Shireworks-0.44.1-macos.dmg")
+    #expect(BuildDescription.assetName(app: "Shireworks", version: "0.44.1", platform: "ios", ext: "ipa", variant: "production")
+            == "Shireworks-0.44.1-ios.ipa")
+    #expect(BuildDescription.assetName(app: "Shireworks", version: "0.44.1", platform: "ios", ext: "ipa") == "Shireworks-0.44.1-ios.ipa")
+    #expect(BuildDescription.assetName(app: "Shireworks", version: "0.44.1", platform: "icon", ext: "png") == "Shireworks-0.44.1-icon.png")
+}
+
+/// Both variants' lines kept side by side in one builds.json: each is its file's, and merging one again replaces only
+/// its own.
+@Test func bothVariantsLinesAreKeptInOneBuildsFile() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("builds-\(UUID().uuidString).json").path
+    defer { try? FileManager.default.removeItem(atPath: path) }
+    func line(_ variant: String) -> [String: Any] {
+        BuildDescription(file: BuildDescription.assetName(app: "Lab", version: "1.0.0", platform: "ios", ext: "ipa", variant: variant),
+                         bundleID: "com.example.Lab", app: "Lab", platform: "ios", version: "1.0.0", buildNumber: "1",
+                         variant: variant, commit: "", executableUUID: "", size: 1, sha256: variant, icon: nil, urlSchemes: []).object
+    }
+    try BuildsFile.merge([line("Alpha")], into: path)
+    try BuildsFile.merge([line("Production")], into: path)
+    try BuildsFile.merge([line("Alpha")], into: path)
+    let read = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as? [[String: Any]])
+    #expect(read.compactMap { $0["file"] as? String }.sorted() == ["Lab-1.0.0-ios-alpha.ipa", "Lab-1.0.0-ios.ipa"])
+    #expect(Set(read.compactMap { $0["variant"] as? String }) == ["Alpha", "Production"])
+}

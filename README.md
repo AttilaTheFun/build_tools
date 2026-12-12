@@ -53,7 +53,9 @@ tool ends.
     default, signed with the development identity; ad-hoc, app-store or enterprise, with the distribution one) and
     its entitlements made the profile's; every other piece of code with the same identity, deepest first.
   - `--variant Production` sets each app's BuildVariant first (a published release promoting its Alphas); `--app
-    <App>` names outputs `<App>-<version>-<platform>.<ext>`; `--describe <file>` appends each output's builds.json
+    <App>` names outputs `<App>-<version>-<platform>.<ext>` for a Production build, and
+    `<App>-<version>-<platform>-<variant>.<ext>` for any other (`Shireworks-0.44.1-ios-alpha.ipa`; from 0.11: a draft
+    holds its Alphas and its Production builds together, signed at once, so a publish needs no job); `--describe <file>` appends each output's builds.json
     line as a line of JSON, and `--builds <builds.json>` merges it into that array (an earlier line for the same file
     replaced): file, app, bundleID, platform, version, buildNumber, variant (the bundle's BuildVariant, else Alpha),
     commit (`--commit`, else GITHUB_SHA), executableUUID (its executable's LC_UUID, the arm64 slice of a fat one),

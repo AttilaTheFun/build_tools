@@ -439,10 +439,13 @@ public struct AppleSigner: Sendable {
         }
     }
 
-    func outputName(base: String, info: [String: Any], platform: String, ext: String) -> String {
+    func outputName(base: String, info: [String: Any], platform: String, ext: String, variant named: String? = nil) -> String {
         guard let app else { return "\(base).\(ext)" }
         let version = info["CFBundleShortVersionString"] as? String ?? "0"
-        return "\(app.replacingOccurrences(of: " ", with: "-"))-\(version)-\(platform).\(ext)"
+        // The variant its line says (`named`: an unsigned copy's AdHoc), else the one stamped (`--variant`), else the
+        // bundle's own: in the name unless it's Production.
+        return BuildDescription.assetName(app: app, version: version, platform: platform, ext: ext,
+                                          variant: named ?? variant ?? (info["BuildVariant"] as? String))
     }
 
     /// Packages copied into `out` as they were built, unsigned, each named as Applications reads it and described
@@ -469,7 +472,8 @@ public struct AppleSigner: Sendable {
             guard apps.count == 1 else { throw SignError("\(base) holds \(apps.count) apps, not one") }
             let appPath = (parent as NSString).appendingPathComponent(apps[0])
             let info = AppleBundle.info(appPath) ?? [:]
-            let target = (out as NSString).appendingPathComponent(outputName(base: base, info: info, platform: ios ? "ios" : "macos", ext: ios ? "ipa" : "zip"))
+            let target = (out as NSString).appendingPathComponent(outputName(base: base, info: info, platform: ios ? "ios" : "macos",
+                                                                             ext: ios ? "ipa" : "zip", variant: "AdHoc"))
             try? FileManager.default.removeItem(atPath: target)
             try FileManager.default.copyItem(atPath: package, toPath: target)
             print("== \((target as NSString).lastPathComponent): copied unsigned")
