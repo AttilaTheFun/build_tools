@@ -42,8 +42,20 @@ public struct BuildDescription: Sendable {
     }
 
     /// An asset's name: `<App>-<version>-<platform>.<ext>`, the app's spaces and slashes made `-`.
-    public static func assetName(app: String, version: String, platform: String, ext: String) -> String {
-        "\(app.replacingOccurrences(of: " ", with: "-").replacingOccurrences(of: "/", with: "-"))-\(version)-\(platform).\(ext)"
+    /// `variant` (2026-12-12: a release's draft holds its Alphas and its Production builds together, signed at once, so
+    /// a publish needs no job): any but Production goes in the name, lowercased, before the extension
+    /// (`Shireworks-0.44.1-ios-alpha.ipa`), so the two never share one; a Production build's name is as it always was
+    /// (`Shireworks-0.44.1-ios.ipa`), and so is a build's whose variant isn't said. builds.json's line says the variant
+    /// either way. The icon's is shared: `platform` "icon", no variant.
+    public static func assetName(app: String, version: String, platform: String, ext: String, variant: String? = nil) -> String {
+        let named = "\(app.replacingOccurrences(of: " ", with: "-").replacingOccurrences(of: "/", with: "-"))-\(version)-\(platform)"
+        return named + variantSuffix(variant) + ".\(ext)"
+    }
+
+    /// `-<variant>` for a variant that isn't Production, lowercased; nothing for Production or none.
+    static func variantSuffix(_ variant: String?) -> String {
+        guard let variant, !variant.isEmpty, variant.lowercased() != "production" else { return "" }
+        return "-" + variant.lowercased()
     }
 
     static func sha256(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
