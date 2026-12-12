@@ -191,6 +191,14 @@ Foundation's bridging, which can't write a Bool statically linked.
 
 ## CI
 
-Pull requests and main's commits are built and tested on Linux alone (`.github/workflows/ci.yml`): Apple runners
-only at release verification (Logan, 2026-11-13). A release (`release.yml`) builds and tests on Linux and on a Mac
-before it's proposed.
+Three jobs (Logan, 2026-12-12: one pre-merge, one post-merge and one release job per repository, each doing every
+platform in one runner), each on Nimbus' `ci` runner (local/ci: Linux, and macOS in juicebox, AttilaTheFun/juicebox):
+
+- `pr` (`.github/workflows/pr.yml`): a pull request's build and tests on Linux and on macOS. A fork's pull request
+  runs on GitHub's runner instead, Linux alone (in Swift's image by digest): it reaches no Nimbus runner.
+- `main` (`main.yml`): the same for each commit on main.
+- `release` (`release.yml`, by hand with a version): the tests on Linux and on macOS made the release's proof, and a
+  draft release with it, which Logan releases in Reviews.
+
+The macOS steps (in juicebox) don't fail a job until juicebox has a clean record for them (juicebox's
+docs/ci-burn-down.md). Until then a release also tests on GitHub's macOS runner, whose log is the proof's macOS entry.
