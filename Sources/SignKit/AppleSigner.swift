@@ -250,10 +250,11 @@ public struct AppleSigner: Sendable {
                     }
                 }
                 guard let chosen else { throw SignError("\(base).ipa: no kind fits:\n" + refusals.joined(separator: "\n")) }
-                print("== \(base).ipa: signed (\(chosen.kind.rawValue))")
                 // Stamped once its profile is chosen: `$(AppIdentifierPrefix)` is that profile's prefix (#21).
                 try stamp(appPath, info: (appPath as NSString).appendingPathComponent("Info.plist"), prefix: chosen.steps.last?.prefix)
                 try await carryOut(chosen.steps, platform: .ios, p12: file("\(chosen.kind.identity)-p12"), password: file("\(chosen.kind.identity)-password"), work: work)
+                // Said once it's so (Isomer, 2026-12-13: a summary printed first read as a success above the error).
+                print("== \(base).ipa: signed (\(chosen.kind.rawValue))")
                 let info = AppleBundle.info(appPath) ?? [:]
                 let target = (out as NSString).appendingPathComponent(outputName(base: base, info: info, platform: "ios", ext: "ipa"))
                 try? FileManager.default.removeItem(atPath: target)
@@ -264,13 +265,13 @@ public struct AppleSigner: Sendable {
                 let apps = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".app") }
                 guard apps.count == 1 else { throw SignError("\(base).zip holds \(apps.count) apps at its top, not one") }
                 let appPath = (folder as NSString).appendingPathComponent(apps[0])
-                print("== \(apps[0]): " + (macKind.notarized ? "signed, notarized, stapled" : "signed (development)"))
                 let steps = try await plan(appPath, platform: .mac, kind: macKind.profile, certificate: developerID, profiles: profiles)
                 // Stamped once its profile is chosen: `$(AppIdentifierPrefix)` is that profile's prefix (#21).
                 try stamp(appPath, info: (appPath as NSString).appendingPathComponent("Contents/Info.plist"), prefix: steps.last?.prefix)
                 try await carryOut(steps, platform: .mac, p12: file("\(macKind.identity)-p12"), password: file("\(macKind.identity)-password"),
                                    work: work, forNotarization: macKind.notarized)
                 if macKind.notarized { try await notarize(appPath, key: file("notary.json")) }
+                print("== \(apps[0]): " + (macKind.notarized ? "signed, notarized, stapled" : "signed (development)"))
                 let info = AppleBundle.info(appPath) ?? [:]
                 // Zipped again as ditto would: the app at the top, its links kept (-y).
                 let target = (out as NSString).appendingPathComponent(outputName(base: base, info: info, platform: "macos", ext: "zip"))
@@ -287,13 +288,13 @@ public struct AppleSigner: Sendable {
                                                                withDestinationPath: "/Applications")
                     let disk = (out as NSString).appendingPathComponent(outputName(base: base, info: info, platform: "macos", ext: "dmg"))
                     try? FileManager.default.removeItem(atPath: disk)
-                    print("== \((disk as NSString).lastPathComponent): made by dmg, signed, notarized, stapled")
                     let made = try await dmg.run(["create", "--volname", name, "--srcfolder", image, "--format", "UDZO", disk])
                     guard made.ok else { throw SignError("dmg couldn't make the disk image: \(made.error)") }
                     let signing = try await rcodesign.run(["sign"] + p12Arguments(file("apple-developer-id-p12"), file("apple-developer-id-password"))
                                                           + ["--for-notarization", disk])
                     guard signing.ok else { throw SignError("rcodesign couldn't sign the disk image:\n\(signing.output)\(signing.error)") }
                     try await notarize(disk, key: file("notary.json"))
+                    print("== \((disk as NSString).lastPathComponent): made by dmg, signed, notarized, stapled")
                     let inImage = (image as NSString).appendingPathComponent(apps[0])
                     signed.append(Signed(path: disk, description: try BuildDescription.apple(package: disk, app: inImage, platform: "macos", name: app,
                                                                                                commit: commit, icon: false)))
