@@ -290,7 +290,7 @@ public final class MacVM: Sendable {
     /// with `..` or a leading `/` unless told otherwise.
     func copyBack(_ path: String, from lease: VMLease, into folder: String) async throws {
         let quoted = shellQuote(path)
-        let fetched = try await runner.run("ssh", ssh(lease) + ["cd \(Self.remoteFolder(for: folder)) && [ -e \(quoted) ] && tar -chf - \(quoted)"],
+        let fetched = try await runner.run("ssh", ssh(lease) + ["cd \(Self.remoteFolder(for: folder)) && [ -e \(quoted) ] && COPYFILE_DISABLE=1 tar -chf - \(quoted)"],
                                            input: nil, output: .file(archiveOut))
         guard fetched.status == 0 else {
             log("::warning::mac-vm: nothing at \(path)")
