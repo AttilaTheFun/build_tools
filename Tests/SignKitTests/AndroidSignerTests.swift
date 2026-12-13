@@ -60,19 +60,22 @@ private let v2 = "Verifies\nVerified using v2 scheme (APK Signature Scheme v2): 
 }
 
 @Test func whetherAKeyIsHereIsToldWithNothingRead() throws {
-    // --skip-missing-keys: both of its secrets, in the environment or the folder; neither read nor unset.
+    // --skip-missing-keys: its keystore, in the environment or the folder (a password only where it has one: Isomer,
+    // 2026-12-13); nothing read nor unset.
     let folder = try SecretsFolder(prefix: "build-tools-test")
     defer { folder.remove() }
     let apksigner = try folder.write("apksigner.jar", Data())
     let signer = try AndroidSigner(app: "storybook", pin: pin, java: "/usr/bin/true", apksigner: apksigner)
     #expect(!signer.hasKeys(.folder(folder.path)))
     _ = try folder.write("android-storybook-keystore", Data("k".utf8))
-    #expect(!signer.hasKeys(.folder(folder.path)))
+    #expect(signer.hasKeys(.folder(folder.path)))
     _ = try folder.write("android-storybook-password", Data("p".utf8))
     #expect(signer.hasKeys(.folder(folder.path)))
-    #expect(!signer.hasKeys(.environment, environment: ["ANDROID_SIGNING_KEYSTORE": "a"]))
-    #expect(!signer.hasKeys(.environment, environment: ["ANDROID_SIGNING_KEYSTORE": "a", "ANDROID_SIGNING_PASSWORD": ""]))
+    #expect(signer.hasKeys(.environment, environment: ["ANDROID_SIGNING_KEYSTORE": "a"]))
+    #expect(signer.hasKeys(.environment, environment: ["ANDROID_SIGNING_KEYSTORE": "a", "ANDROID_SIGNING_PASSWORD": ""]))
     #expect(signer.hasKeys(.environment, environment: ["ANDROID_SIGNING_KEYSTORE": "a", "ANDROID_SIGNING_PASSWORD": "b"]))
+    #expect(!signer.hasKeys(.environment, environment: ["ANDROID_SIGNING_PASSWORD": "b"]))
+    #expect(!signer.hasKeys(.environment, environment: [:]))
 }
 
 @Test func theSignedAPKIsMadeOnDiskNotTheKeysTmpfs() throws {
@@ -87,4 +90,22 @@ private let v2 = "Verifies\nVerified using v2 scheme (APK Signature Scheme v2): 
     let next = try AndroidSigner.workFolder()
     defer { try? FileManager.default.removeItem(atPath: next) }
     #expect(next != work, "a new folder each signing")
+}
+
+/// A keystore without a password (isomer's and playground's; Nimbus keeps no empty secret, so its file is empty or
+/// missing): apksigner gets `pass:`, empty, which it signs with, not an empty `file:`, which it refuses ("end of file
+/// reached"). One with a password gets its file.
+@Test func aKeystoreWithoutAPasswordIsSignedWithAnEmptyOne() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("android-keys-\(UUID().uuidString)").path
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: folder) }
+    let password = (folder as NSString).appendingPathComponent("android-storybook-password")
+    #expect(AndroidSigner.keystorePassword(file: nil) == "pass:")
+    #expect(AndroidSigner.keystorePassword(file: password) == "pass:", "missing")
+    for empty in ["", "\n", "\r\n"] {
+        try Data(empty.utf8).write(to: URL(fileURLWithPath: password))
+        #expect(AndroidSigner.keystorePassword(file: password) == "pass:", "\(Array(empty.utf8))")
+    }
+    try Data("secret\n".utf8).write(to: URL(fileURLWithPath: password))
+    #expect(AndroidSigner.keystorePassword(file: password) == "file:\(password)")
 }

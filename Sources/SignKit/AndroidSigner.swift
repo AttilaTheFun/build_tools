@@ -8,10 +8,11 @@ public struct AndroidSigner: Sendable {
     /// Where the key comes from.
     public enum Keys: Sendable {
         /// A public repository's job on GitHub's runners: ANDROID_SIGNING_KEYSTORE (the PKCS12, base64) and
-        /// ANDROID_SIGNING_PASSWORD, its GitHub environment's secrets, read once and unset.
+        /// ANDROID_SIGNING_PASSWORD (unset or empty for a keystore without one), its GitHub environment's secrets,
+        /// read once and unset.
         case environment
-        /// A folder already holding `android-<app>-keystore` and `android-<app>-password` (Shireworks' secret
-        /// service's `secrets-fetch`, on a tmpfs), the caller's to remove.
+        /// A folder already holding `android-<app>-keystore` and, where it has one, `android-<app>-password` (an empty
+        /// or missing file: none) (Shireworks' secret service's `secrets-fetch`, on a tmpfs), the caller's to remove.
         case folder(String)
     }
 
@@ -45,16 +46,25 @@ public struct AndroidSigner: Sendable {
         return hex.count == 64 && hex.allSatisfy(\.isHexDigit) ? hex : nil
     }
 
-    /// Whether its key is here (both of its secrets, set or in the folder), nothing read: `--skip-missing-keys`.
+    /// Whether its key is here (its keystore, set or in the folder; a password only where it has one), nothing read:
+    /// `--skip-missing-keys`.
     public func hasKeys(_ keys: Keys, environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
         switch keys {
         case .environment:
-            return ["ANDROID_SIGNING_KEYSTORE", "ANDROID_SIGNING_PASSWORD"].allSatisfy { !(environment[$0] ?? "").isEmpty }
+            return !(environment["ANDROID_SIGNING_KEYSTORE"] ?? "").isEmpty
         case .folder(let path):
-            return ["keystore", "password"].allSatisfy {
-                FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent("android-\(app)-\($0)"))
-            }
+            return FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent("android-\(app)-keystore"))
         }
+    }
+
+    /// apksigner's `--ks-pass`: `file:<password>` (its whole first line) where the keystore has a password; `pass:`,
+    /// empty, where it has none (Isomer, 2026-12-13: isomer's and playground's keystores have none, Nimbus keeps no empty
+    /// secret, and apksigner refuses an empty password file, "end of file reached"). Nothing secret goes on the command
+    /// line either way. A missing file, an empty one, or one holding a line break alone is no password.
+    static func keystorePassword(file password: String?) -> String {
+        guard let password, let data = FileManager.default.contents(atPath: password),
+              !(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)).isEmpty else { return "pass:" }
+        return "file:\(password)"
     }
 
     /// Where the signed APK is made: a new folder of the temporary directory's, the owner's alone (0700), never the
@@ -77,12 +87,13 @@ public struct AndroidSigner: Sendable {
             // The key and its password on a tmpfs for as long as apksigner needs them; never a command line.
             var secrets: SecretsFolder?
             defer { secrets?.remove() }
-            let keystore: String, password: String
+            let keystore: String, password: String?
             switch keys {
             case .environment:
-                guard let encoded = SecretEnvironment.take("ANDROID_SIGNING_KEYSTORE"),
-                      let passwordText = SecretEnvironment.take("ANDROID_SIGNING_PASSWORD") else {
-                    throw SignError("ANDROID_SIGNING_KEYSTORE and ANDROID_SIGNING_PASSWORD aren't both set")
+                // Its password, unless it has none (unset or empty).
+                let passwordText = SecretEnvironment.take("ANDROID_SIGNING_PASSWORD")
+                guard let encoded = SecretEnvironment.take("ANDROID_SIGNING_KEYSTORE") else {
+                    throw SignError("ANDROID_SIGNING_KEYSTORE isn't set")
                 }
                 guard let store = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters) else {
                     throw SignError("ANDROID_SIGNING_KEYSTORE isn't base64")
@@ -90,17 +101,15 @@ public struct AndroidSigner: Sendable {
                 let folder = try SecretsFolder(prefix: "android-sign")
                 secrets = folder
                 keystore = try folder.write("android-\(app)-keystore", store)
-                password = try folder.write("android-\(app)-password", Data(passwordText.utf8))
+                password = try passwordText.map { try folder.write("android-\(app)-password", Data($0.utf8)) }
             case .folder(let path):
                 keystore = (path as NSString).appendingPathComponent("android-\(app)-keystore")
                 password = (path as NSString).appendingPathComponent("android-\(app)-password")
             }
-            guard FileManager.default.fileExists(atPath: keystore), FileManager.default.fileExists(atPath: password) else {
-                throw SignError("no key for \(app)")
-            }
-            // apksigner reads the password from its file (`file:`, its whole first line).
+            guard FileManager.default.fileExists(atPath: keystore) else { throw SignError("no key for \(app)") }
+            // apksigner reads the password from its file (`file:`, its whole first line), or there's none (`pass:`).
             let signing = try await java.run(["-jar", apksigner, "sign", "--ks", keystore, "--ks-type", "PKCS12", "--ks-key-alias", app,
-                                              "--ks-pass", "file:\(password)", "--v2-signing-enabled", "true",
+                                              "--ks-pass", Self.keystorePassword(file: password), "--v2-signing-enabled", "true",
                                               "--v3-signing-enabled", "true", "--out", signed, input])
             guard signing.ok else { throw SignError("apksigner couldn't sign: \(signing.error)") }
         }

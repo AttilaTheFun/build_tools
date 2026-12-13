@@ -34,7 +34,8 @@ tool ends.
   package, versionName, versionCode, label or `--name`, `--variant`, `"urlSchemes": []`): an APK signed with APK Signature Schemes v2 and v3 by the repository's own pinned apksigner, then
   verified as Android verifies it, and refused unless its one certificate is the pinned one. `--out <folder>` in place
   of the output path names it `<name or label>-<versionName>-android.apk` from the APK itself (with `--aapt2`);
-  `--skip-missing-keys` skips, saying so as `sign apple` does, when its key isn't here.
+  `--skip-missing-keys` skips, saying so as `sign apple` does, when its keystore isn't here. A keystore without a
+  password needs no password secret: a missing or empty one signs with the empty password (apksigner's `pass:`).
 - `sign apple` (its options below; `--ipa-kind ad-hoc,development` tries each kind in order, the first with its
   identity here and a profile for every bundle; `--skip-missing-keys` skips, saying so on standard error and in the
   job's summary, a package whose platform's keys aren't here; apple-profiles is needed for an iPhone app, and for a
