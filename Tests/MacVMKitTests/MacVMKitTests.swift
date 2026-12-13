@@ -117,7 +117,9 @@ func makeVM(_ runner: FakeRunner, log: Lines = Lines(), reachTries: Int = 3) -> 
         let status = try await makeVM(runner).run(MacVMRequest(command: "false", out: ["out"]))
         #expect(status == 3)
         // Copied back and released all the same.
-        #expect(runner.calls.contains { $0.remote.contains("tar -chf - 'out'") })
+        // macOS' tar packs no AppleDouble `._` files (a file's extended attributes) into what comes back: Visor's proof
+        // step met `._ios-chat.png` beside each picture (run 49049562642).
+        #expect(runner.calls.contains { $0.remote.contains("COPYFILE_DISABLE=1 tar -chf - 'out'") })
         #expect(runner.calls.last?.arguments == ["job", "release", "a1b2c3d4"])
     }
 
