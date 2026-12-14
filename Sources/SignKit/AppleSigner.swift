@@ -434,10 +434,67 @@ public struct AppleSigner: Sendable {
     }
 
     func notarize(_ path: String, key: String) async throws {
-        let submitted = try await rcodesign.run(["notary-submit", "--api-key-file", key, "--wait", "--staple", path])
-        guard submitted.ok else {
-            throw SignError("\((path as NSString).lastPathComponent) wasn't notarized and stapled:\n\(submitted.output)\(submitted.error)")
+        let rcodesign = try self.rcodesign
+        try await Self.notarize(path, key: key, run: { try await rcodesign.run($0) }, pause: { try? await Task.sleep(for: $0) })
+    }
+
+    /// How long to wait before each new ask about a submission whose wait failed, and before each new staple.
+    static let resumeWaits: [Duration] = [.seconds(15), .seconds(30), .seconds(60), .seconds(120)]
+
+    /// Notarized and stapled: submitted, waited for and stapled in one go (`notary-submit --wait --staple`). A failure
+    /// that isn't Apple's verdict (Visor's release run 49199107717: one status poll of a submission that was uploaded
+    /// fine failed, "error sending request", and failed the release) is waited out: the submission's id kept, and asked
+    /// about again (`notary-wait <id>`) after each of `resumeWaits`; then the stapling, asked again the same way. A
+    /// submission Apple refused ("Invalid", "Rejected"), or one never made (no id said), fails at once.
+    static func notarize(_ path: String, key: String, run: ([String]) async throws -> Tool.Result,
+                         pause: (Duration) async -> Void, log: (String) -> Void = { print($0) }) async throws {
+        let name = (path as NSString).lastPathComponent
+        let submitted = try await run(["notary-submit", "--api-key-file", key, "--wait", "--staple", path])
+        if submitted.ok { return }
+        var said = submitted.output + submitted.error
+        guard let id = submissionID(in: said), !refused(said) else { throw SignError("\(name) wasn't notarized and stapled:\n\(said)") }
+        var accepted = false
+        for wait in resumeWaits {
+            log("== \(name): waiting on its notarization failed (\(lastLine(said))); submission \(id) asked about again in \(wait)")
+            await pause(wait)
+            let waited = try await run(["notary-wait", "--api-key-file", key, id])
+            if waited.ok {
+                accepted = true
+                break
+            }
+            said = waited.output + waited.error
+            if refused(said) { break }
         }
+        guard accepted else { throw SignError("\(name) wasn't notarized (submission \(id)):\n\(said)") }
+        for (index, wait) in ([Duration.zero] + resumeWaits).enumerated() {
+            if index > 0 {
+                log("== \(name): stapling failed (\(lastLine(said))); again in \(wait)")
+                await pause(wait)
+            }
+            let stapled = try await run(["staple", path])
+            if stapled.ok { return }
+            said = stapled.output + stapled.error
+        }
+        throw SignError("\(name) was notarized (submission \(id)) but couldn't be stapled:\n\(said)")
+    }
+
+    /// The notary submission's id rcodesign said (`created submission ID: <uuid>`): the first UUID in what it printed.
+    static func submissionID(in text: String) -> String? {
+        let hex = "[0-9a-fA-F]"
+        guard let range = text.range(of: "\(hex){8}-\(hex){4}-\(hex){4}-\(hex){4}-\(hex){12}", options: .regularExpression) else {
+            return nil
+        }
+        return String(text[range])
+    }
+
+    /// Whether Apple refused the submission (its verdict, not a dropped request): waiting again won't change it.
+    static func refused(_ text: String) -> Bool {
+        text.contains("Invalid") || text.contains("Rejected")
+    }
+
+    private static func lastLine(_ text: String) -> String {
+        String(text.split(whereSeparator: \.isNewline).last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? "")
+            .trimmingCharacters(in: .whitespaces).prefix(200).description
     }
 
     func outputName(base: String, info: [String: Any], platform: String, ext: String, variant named: String? = nil) -> String {
