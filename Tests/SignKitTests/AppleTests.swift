@@ -548,3 +548,81 @@ private func profileXML(team: String, bundle: String) -> String {
     #expect(AppleBundle.info(app.path)?["SharedKeychainGroup"] as? String == "\(team).com.example.shared")
     #expect(!said.joined().contains("com.example.shared"))
 }
+
+/// A notarization whose wait dropped a request is waited out by its submission's id, not failed (Visor's release run
+/// 49199107717); one Apple refused, or never made, fails at once.
+@Suite struct NotarizationRetries {
+    final class Calls: @unchecked Sendable {
+        var made: [[String]] = []
+        var pauses: [Duration] = []
+    }
+
+    private let id = "6c4c1e2a-1b2c-4d3e-8f90-0123456789ab"
+
+    private func result(_ ok: Bool, _ text: String) -> Tool.Result { Tool.Result(ok: ok, output: text, error: "") }
+
+    private func notarize(_ answers: [String: [Tool.Result]]) async throws -> Calls {
+        let calls = Calls()
+        var left = answers
+        try await AppleSigner.notarize("/tmp/Visor Disk Utility.app", key: "notary.json", run: { arguments in
+            calls.made.append(arguments)
+            let verb = arguments[0]
+            guard var queue = left[verb], !queue.isEmpty else { return Tool.Result(ok: true, output: "", error: "") }
+            let next = queue.removeFirst()
+            left[verb] = queue
+            return next
+        }, pause: { calls.pauses.append($0) }, log: { _ in })
+        return calls
+    }
+
+    @Test func aDroppedPollIsWaitedOutByItsSubmission() async throws {
+        let calls = try await notarize([
+            "notary-submit": [result(false, "created submission ID: \(id)\nError: error sending request for url (https://appstoreconnect.apple.com/notary/v2/submissions/\(id))")],
+            "notary-wait": [result(false, "Error: error sending request"), result(true, "status: Accepted")],
+        ])
+        #expect(calls.made.map(\.first!) == ["notary-submit", "notary-wait", "notary-wait", "staple"])
+        #expect(calls.made[1] == ["notary-wait", "--api-key-file", "notary.json", id])
+        #expect(calls.pauses == [.seconds(15), .seconds(30)])
+    }
+
+    @Test func aRefusedOrUnmadeSubmissionFailsAtOnce() async throws {
+        await #expect(throws: SignError.self) {
+            _ = try await notarize(["notary-submit": [result(false, "created submission ID: \(id)\nstatus: Invalid")]])
+        }
+        await #expect(throws: SignError.self) {
+            _ = try await notarize(["notary-submit": [result(false, "Error: s3 upload error: dispatch failure: timeout")]])
+        }
+        // Refused while waited out: no more asks.
+        let calls = Calls()
+        await #expect(throws: SignError.self) {
+            var waits = [result(false, "status: Invalid")]
+            try await AppleSigner.notarize("/tmp/A.app", key: "k", run: { arguments in
+                calls.made.append(arguments)
+                if arguments[0] == "notary-submit" { return result(false, "created submission ID: \(id)\nError: error sending request") }
+                return waits.isEmpty ? result(true, "") : waits.removeFirst()
+            }, pause: { calls.pauses.append($0) }, log: { _ in })
+        }
+        #expect(calls.made.map(\.first!) == ["notary-submit", "notary-wait"])
+    }
+
+    @Test func stillDroppedAfterEveryWaitFails() async throws {
+        let failing = Array(repeating: result(false, "Error: error sending request"), count: 4)
+        await #expect(throws: SignError.self) {
+            _ = try await notarize(["notary-submit": [result(false, "created submission ID: \(id)\nError: timed out")], "notary-wait": failing])
+        }
+    }
+
+    @Test func aFailedStapleIsAskedAgain() async throws {
+        let calls = try await notarize([
+            "notary-submit": [result(false, "created submission ID: \(id)\nError: stapling: error sending request")],
+            "notary-wait": [result(true, "status: Accepted")],
+            "staple": [result(false, "Error: error sending request"), result(true, "stapled")],
+        ])
+        #expect(calls.made.map(\.first!) == ["notary-submit", "notary-wait", "staple", "staple"])
+    }
+
+    @Test func aSubmissionsIDIsRead() {
+        #expect(AppleSigner.submissionID(in: "notary-submit: created submission ID: \(id)\nwaiting…") == id)
+        #expect(AppleSigner.submissionID(in: "no id here") == nil)
+    }
+}
