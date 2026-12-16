@@ -62,13 +62,13 @@ public struct ApplePlan {
             // here: a Developer ID app needs one only where its entitlements Apple restricts; a development build
             // always does (it names the Macs it runs on).
             let kind = kinds.first ?? .developerID
-            let candidates = profiles.filter { $0.bundleID == appID && $0.kind == kind && $0.expires > now && $0.certificates.contains(certificate) }
+            let candidates = profiles.filter { $0.covers(appID) && $0.kind == kind && $0.expires > now && $0.certificates.contains(certificate) }
             let ownValues = try await own(app)
             if kind != .developerID, candidates.isEmpty {
                 throw SignError("no \(kind.rawValue) profile for \(appID) here naming the signing certificate: "
                                 + AppleProfile.described(profiles, appID, certificate: certificate, now: now))
             }
-            if let profile = candidates.max(by: { $0.expires < $1.expires }) {
+            if let profile = AppleProfile.best(candidates) {
                 let filled = try additions.filled(prefix: profile.prefix)
                 steps.append(Step(path: app, bundle: true,
                                   entitlements: try xml(entitlements(own: ownValues, bundle: appID, profile: profile, additions: filled)),
@@ -95,16 +95,17 @@ public struct ApplePlan {
         try PlistXML.data(values)
     }
 
-    /// One profile per bundle id, all of one kind, the first kind that has one for each, every one naming the certificate.
+    /// One profile per bundle id, all of one kind, the first kind that has one for each, every one naming the certificate:
+    /// the id's own profile where there is one, else the closest wildcard covering it.
     static func choose(_ profiles: [AppleProfile], for bundles: [String], kinds: [AppleProfile.Kind], certificate: String,
                        now: Date) throws -> [String: AppleProfile] {
         func fits(_ profile: AppleProfile, _ identifier: String, _ kind: AppleProfile.Kind) -> Bool {
-            profile.bundleID == identifier && profile.kind == kind && profile.expires > now && profile.certificates.contains(certificate)
+            profile.covers(identifier) && profile.kind == kind && profile.expires > now && profile.certificates.contains(certificate)
         }
         for kind in kinds {
             var chosen: [String: AppleProfile] = [:]
             for identifier in bundles {
-                if let best = profiles.filter({ fits($0, identifier, kind) }).max(by: { $0.expires < $1.expires }) { chosen[identifier] = best }
+                if let best = AppleProfile.best(profiles.filter { fits($0, identifier, kind) }) { chosen[identifier] = best }
             }
             if chosen.count == Set(bundles).count { return chosen }
         }

@@ -55,7 +55,7 @@ public struct AppleSigner: Sendable {
     }
 
     /// Each secret's name and the environment variable it comes from with `--key-from-env` (base64 for a .p12 and the
-    /// profiles' .tar). APPLE_PROFILES_2 … _9 hold more profiles where one secret can't (GitHub's are 48 KB at most).
+    /// profiles' .tar). APPLE_PROFILES_2 … _20 hold more profiles where one secret can't (GitHub's are 48 KB at most).
     public static let environmentNames: [(secret: String, variable: String, base64: Bool)] = [
         ("apple-developer-id-p12", "APPLE_DEVELOPER_ID_P12", true),
         ("apple-developer-id-password", "APPLE_DEVELOPER_ID_PASSWORD", false),
@@ -67,7 +67,7 @@ public struct AppleSigner: Sendable {
         ("apple-distribution-p12", "APPLE_DISTRIBUTION_P12", true),
         ("apple-distribution-password", "APPLE_DISTRIBUTION_PASSWORD", false),
         ("apple-profiles", "APPLE_PROFILES", true),
-    ] + (2...9).map { ("apple-profiles-\($0)", "APPLE_PROFILES_\($0)", true) }
+    ] + AppleProfile.archives.dropFirst().map { ($0, $0.uppercased().replacingOccurrences(of: "-", with: "_"), true) }
 
     /// The repository's rcodesign; nil for `--unsigned`, which runs none.
     let rcodesignTool: Tool?
@@ -196,7 +196,7 @@ public struct AppleSigner: Sendable {
 
         let profilesFolder = file("profiles")
         try FileManager.default.createDirectory(atPath: profilesFolder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        for name in ["apple-profiles"] + (2...9).map({ "apple-profiles-\($0)" }) where has(name) {
+        for name in AppleProfile.archives where has(name) {
             // Only into profiles/: a member with an absolute path or a `..` refused before anything is unpacked (NCH).
             let listed = try await tar.run(["-tf", file(name)])
             guard listed.ok else { throw SignError("\(name) isn't a .tar or .tar.gz") }

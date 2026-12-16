@@ -77,6 +77,33 @@ private func profile(_ bundle: String, mac: Bool = false, kind: AppleProfile.Kin
     }
 }
 
+@Test func aWildcardProfileCoversTheIdsUnderItAndAnIdsOwnComesFirst() async throws {
+    let now = Date()
+    let narrow = try profile("com.example.Bench.*", kind: .development), any = try profile("*", kind: .development)
+    let own = try profile("com.example.Bench.counter", kind: .development, expires: now.addingTimeInterval(86_400))
+    #expect(narrow.covers("com.example.Bench.counter") && narrow.covers("com.example.Bench.counter.uitests"))
+    // Never outside its prefix: not its stem, not an id that only starts the same.
+    #expect(!narrow.covers("com.example.Bench") && !narrow.covers("com.example.Benchmarks") && !narrow.covers("com.example.Other"))
+    #expect(any.covers("com.example.Other"))
+    let bundles = ["com.example.Bench.counter", "com.example.Bench.contacts", "com.example.Other"]
+    let chosen = try ApplePlan.choose([any, narrow, own], for: bundles, kinds: [.development], certificate: certificateSHA, now: now)
+    // The id's own profile, though the wildcards last longer; then the longest wildcard; then `*`.
+    #expect(chosen["com.example.Bench.counter"]?.bundleID == "com.example.Bench.counter")
+    #expect(chosen["com.example.Bench.contacts"]?.bundleID == "com.example.Bench.*")
+    #expect(chosen["com.example.Other"]?.bundleID == "*")
+    #expect(throws: SignError.self) {
+        try ApplePlan.choose([narrow], for: ["com.example.Other"], kinds: [.development], certificate: certificateSHA, now: now)
+    }
+    // Its entitlements name the bundle, not the wildcard.
+    let values = try ApplePlan.entitlements(own: [:], bundle: "com.example.Bench.contacts", profile: narrow)
+    #expect(values["application-identifier"] as? String == "\(team).com.example.Bench.contacts")
+}
+
+@Test func profilesArchivesGoPastNine() {
+    #expect(AppleProfile.archives.first == "apple-profiles" && AppleProfile.archives.contains("apple-profiles-10"))
+    #expect(AppleSigner.environmentNames.contains { $0.secret == "apple-profiles-10" && $0.variable == "APPLE_PROFILES_10" && $0.base64 })
+}
+
 @Test func entitlementsAreMadeTheProfiles() throws {
     let app = try profile("com.example.App", kind: .adHoc, entitlements: ["aps-environment": "production"])
     // None of its own: the profile's, its wildcard keychain group made the app's.
