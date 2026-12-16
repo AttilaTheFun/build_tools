@@ -30,7 +30,8 @@ jobs:
         run: |
           juicebox-ci up
           juicebox-ci run -- swift build --build-tests
-          juicebox-ci run -- swift test --skip-build
+          # (a hang in juicebox's macOS fails here, not at the job's timeout: its tests take about a minute)
+          timeout 900 juicebox-ci run -- swift test --skip-build || { rc=$?; [ $rc = 124 ] && echo "::error::juicebox hang: swift test still running after 15 min in juicebox's macOS"; exit $rc; }
       - if: always() && runner.environment == 'self-hosted'
         run: juicebox-ci down || true
       # A fork's, on GitHub's runner: Linux in the same image, by digest.
