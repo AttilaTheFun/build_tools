@@ -87,8 +87,9 @@ tool ends.
     | apple-notary-key, -key-id, apple-notary-issuer | APPLE_NOTARY_KEY (the .p8's text), APPLE_NOTARY_KEY_ID, APPLE_NOTARY_ISSUER | a Mac app |
     | apple-development-p12, -password | APPLE_DEVELOPMENT_P12 (base64), APPLE_DEVELOPMENT_PASSWORD | `--ipa-kind development` |
     | apple-distribution-p12, -password | APPLE_DISTRIBUTION_P12 (base64), APPLE_DISTRIBUTION_PASSWORD | ad-hoc, app-store, enterprise |
-    | apple-profiles (-2 … -9) | APPLE_PROFILES (_2 … _9): a .tar or .tar.gz of the profiles, base64 | either |
+    | apple-profiles (-2 … -20) | APPLE_PROFILES (_2 … _20): a .tar or .tar.gz of the profiles, base64 | either |
 
+    A bundle's profile is its id's own, else the closest wildcard App ID's covering it (`com.example.*`, then `*`).
     A password-less .p12 has no password secret. A .p12 is as Keychain Access exports one (3DES): rcodesign can't
     open OpenSSL 3's default, so one re-wrapped needs `-legacy`. Needs unzip, zip, tar and openssl on PATH.
 

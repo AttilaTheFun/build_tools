@@ -56,6 +56,24 @@ public struct AppleProfile: @unchecked Sendable {
         }
     }
 
+    /// The profile archives a keys folder may hold: apple-profiles and -2 … -20, each a secret of its own where one
+    /// can't hold them all (GitHub's are 48 KB at most).
+    public static let archives = ["apple-profiles"] + (2...20).map { "apple-profiles-\($0)" }
+
+    /// Whether it's a profile for `bundle`: its own id's, or a wildcard's covering it (`*`, `com.example.*`).
+    public func covers(_ bundle: String) -> Bool {
+        bundleID == bundle || (bundleID.hasSuffix("*") && bundle.hasPrefix(bundleID.dropLast()))
+    }
+
+    /// How closely it fits the bundles it covers: an id's own profile before any wildcard, a longer wildcard before a
+    /// shorter one.
+    var specificity: Int { bundleID.hasSuffix("*") ? bundleID.count - 1 : Int.max }
+
+    /// The best of `profiles` for a bundle they all cover: the most specific, then the one lasting longest.
+    static func best(_ profiles: [AppleProfile]) -> AppleProfile? {
+        profiles.max { ($0.specificity, $0.expires) < ($1.specificity, $1.expires) }
+    }
+
     static func sha1(_ data: Data) -> String {
         Insecure.SHA1.hash(data: data).map { String(format: "%02X", $0) }.joined()
     }
@@ -83,7 +101,7 @@ public struct AppleProfile: @unchecked Sendable {
     /// What there is for `bundle`, and why none of it fits: each profile's kind, end, and whether it names the
     /// certificate (its SHA-1 alone, never anything of the key).
     static func described(_ profiles: [AppleProfile], _ bundle: String, certificate: String, now: Date) -> String {
-        let mine = profiles.filter { $0.bundleID == bundle }
+        let mine = profiles.filter { $0.covers(bundle) }
         guard !mine.isEmpty else {
             let ids = Set(profiles.map(\.bundleID)).sorted().joined(separator: ", ")
             return "no profile here is for \(bundle) (there are \(profiles.count): \(ids.isEmpty ? "none" : ids))"
@@ -108,7 +126,7 @@ func isTrue(_ value: Any?) -> Bool {
 }
 
 extension AppleProfile {
-    /// The team whose profiles for `bundle` are in a keys folder's apple-profiles (and -2…-9) archives: for a build
+    /// The team whose profiles for `bundle` are in a keys folder's apple-profiles (and -2…-20) archives: for a build
     /// that stamps the team's prefix into its Info.plist (the shared sign-in's keychain group), with no team id in the
     /// repository. Unpacked into a private folder of its own, removed after; a member outside its folder refused.
     public static func team(keys: String, bundle: String) async throws -> String {
@@ -117,7 +135,7 @@ extension AppleProfile {
         try FileManager.default.createDirectory(atPath: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(atPath: work) }
         var unpacked = false
-        for name in ["apple-profiles"] + (2...9).map({ "apple-profiles-\($0)" }) {
+        for name in archives {
             let archive = (keys as NSString).appendingPathComponent(name)
             guard (FileManager.default.contents(atPath: archive)?.count ?? 0) > 0 else { continue }
             let listed = try await tar.run(["-tf", archive])
@@ -127,7 +145,7 @@ extension AppleProfile {
             unpacked = true
         }
         guard unpacked else { throw SignError("no apple-profiles in \(keys)") }
-        let teams = Set(all(in: work).filter { $0.bundleID == bundle }.map(\.team))
+        let teams = Set(all(in: work).filter { $0.covers(bundle) }.map(\.team))
         guard let team = teams.first else { throw SignError("no profile here is for \(bundle)") }
         guard teams.count == 1 else { throw SignError("\(bundle)'s profiles are of more than one team") }
         return team
