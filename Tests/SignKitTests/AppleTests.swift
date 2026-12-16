@@ -82,7 +82,9 @@ private func profile(_ bundle: String, mac: Bool = false, kind: AppleProfile.Kin
     let narrow = try profile("com.example.Bench.*", kind: .development), any = try profile("*", kind: .development)
     let own = try profile("com.example.Bench.counter", kind: .development, expires: now.addingTimeInterval(86_400))
     #expect(narrow.covers("com.example.Bench.counter") && narrow.covers("com.example.Bench.counter.uitests"))
-    #expect(!narrow.covers("com.example.Benchmarks") && !narrow.covers("com.example.Other") && any.covers("com.example.Other"))
+    // Never outside its prefix: not its stem, not an id that only starts the same.
+    #expect(!narrow.covers("com.example.Bench") && !narrow.covers("com.example.Benchmarks") && !narrow.covers("com.example.Other"))
+    #expect(any.covers("com.example.Other"))
     let bundles = ["com.example.Bench.counter", "com.example.Bench.contacts", "com.example.Other"]
     let chosen = try ApplePlan.choose([any, narrow, own], for: bundles, kinds: [.development], certificate: certificateSHA, now: now)
     // The id's own profile, though the wildcards last longer; then the longest wildcard; then `*`.
