@@ -104,6 +104,22 @@ private func profile(_ bundle: String, mac: Bool = false, kind: AppleProfile.Kin
     #expect(AppleSigner.environmentNames.contains { $0.secret == "apple-profiles-10" && $0.variable == "APPLE_PROFILES_10" && $0.base64 })
 }
 
+/// An iPhone app's profiles are there when any archive is, not only the first (P2PRC's apple-profiles-7 alone, 2026-12-18).
+@Test func anyProfilesArchiveCountsForAnIPhoneApp() {
+    let kinds: [AppleSigner.IPAKind] = [.development]
+    func missing(_ present: Set<String>) -> [String] { AppleSigner.iosMissing(ipaKinds: kinds, has: present.contains) }
+    #expect(missing(["apple-profiles", "apple-development-p12"]) == [])
+    #expect(missing(["apple-profiles-7", "apple-development-p12"]) == [])
+    #expect(missing(["apple-profiles-2", "apple-profiles-20", "apple-development-p12"]) == [])
+    #expect(missing(["apple-development-p12"]) == ["apple-profiles (or -2…-20)"])
+    #expect(missing(["apple-profiles-7"]) == ["apple-development-p12"])
+    #expect(missing([]) == ["apple-profiles (or -2…-20)", "apple-development-p12"])
+    // Not a profiles archive: apple-profiles-21 is past the last.
+    #expect(missing(["apple-profiles-21", "apple-development-p12"]) == ["apple-profiles (or -2…-20)"])
+    // An identity of any kind asked is enough.
+    #expect(AppleSigner.iosMissing(ipaKinds: [.adHoc, .development], has: ["apple-profiles-3", "apple-distribution-p12"].contains) == [])
+}
+
 @Test func entitlementsAreMadeTheProfiles() throws {
     let app = try profile("com.example.App", kind: .adHoc, entitlements: ["aps-environment": "production"])
     // None of its own: the profile's, its wildcard keychain group made the app's.
