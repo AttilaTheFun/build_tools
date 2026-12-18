@@ -186,8 +186,7 @@ public struct AppleSigner: Sendable {
         let macMissing = (macKind.notarized ? ["apple-developer-id-p12", "apple-notary-key", "apple-notary-key-id", "apple-notary-issuer"]
                                             : ["\(macKind.identity)-p12"]).filter { !has($0) }
         let iosKinds = ipaKinds.filter { has("\($0.identity)-p12") }
-        var iosMissing: [String] = has("apple-profiles") ? [] : ["apple-profiles"]
-        if iosKinds.isEmpty { iosMissing += Array(Set(ipaKinds.map { "\($0.identity)-p12" })).sorted() }
+        let iosMissing = Self.iosMissing(ipaKinds: ipaKinds, has: has)
         let signMac = mac && macMissing.isEmpty, signIOS = ios && iosMissing.isEmpty
         for (platform, wanted, missing) in [("a Mac app", mac, macMissing), ("an iPhone app", ios, iosMissing)] where wanted && !missing.isEmpty {
             guard skipMissingKeys else { throw SignError("no \(missing.joined(separator: ", ")) for \(platform)") }
@@ -305,6 +304,16 @@ public struct AppleSigner: Sendable {
     }
 
     /// The first of a tar's members (its `tar -t` listing) that would land outside the folder it's unpacked in.
+    /// What an iPhone app's signing lacks: profiles (any of the archives, apple-profiles or -2…-20: a repository may
+    /// hold only some of them, P2PRC's apple-profiles-7 alone, 2026-12-18), and an identity of one of the kinds asked.
+    static func iosMissing(ipaKinds: [IPAKind], has: (String) -> Bool) -> [String] {
+        var missing: [String] = AppleProfile.archives.contains(where: has) ? [] : ["apple-profiles (or -2…-20)"]
+        if !ipaKinds.contains(where: { has("\($0.identity)-p12") }) {
+            missing += Array(Set(ipaKinds.map { "\($0.identity)-p12" })).sorted()
+        }
+        return missing
+    }
+
     static func strayMember(_ listing: String) -> String? {
         listing.split(separator: "\n").map(String.init).first { member in
             member.hasPrefix("/") || member.split(separator: "/", omittingEmptySubsequences: false).contains("..")
