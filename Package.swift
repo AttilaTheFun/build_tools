@@ -60,7 +60,8 @@ let package = Package(
             dependencies: ["ProofKit", .product(name: "ArgumentParser", package: "swift-argument-parser")]),
         .testTarget(name: "ProofKitTests", dependencies: ["ProofKit"]),
         // GitHub's REST API by URLSession (FoundationNetworking on Linux), with the job's token.
-        .target(name: "ReleaseKit"),
+        // Its draft's check reads the proof's zip (ProofKit).
+        .target(name: "ReleaseKit", dependencies: ["ProofKit", .product(name: "Crypto", package: "swift-crypto")]),
         .executableTarget(
             name: "release",
             dependencies: ["ReleaseKit", .product(name: "ArgumentParser", package: "swift-argument-parser")]),

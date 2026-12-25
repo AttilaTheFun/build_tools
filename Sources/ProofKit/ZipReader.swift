@@ -1,5 +1,8 @@
 import Foundation
 
+/// An entry's bytes in a zip (a proof.zip's proof.json); nil where it has none of that name.
+public func zipEntry(_ name: String, in zip: Data) throws -> Data? { try ZipReader(zip).read(name) }
+
 /// A zip's entries, read from its central directory: stored or deflated (what Python's zipfile and `zip` write), no
 /// zip64, no encryption. Enough for a proof.zip.
 struct ZipReader {
