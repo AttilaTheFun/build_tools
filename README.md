@@ -118,6 +118,20 @@ draft_release.sh and attach_release.sh. It talks to GitHub's REST API itself (no
   release waited for a minute if it isn't listed yet, and `builds.json` last, each with its size and time in the log;
   `--together <n>` sends up to n of the others at once (1 unless given); a folder without it may hold only the
   proof (`proof.zip`, `proof-diff.json`).
+- `release check <version> --app <App> --bundle-id <id> --kind prerelease|release --package <package>… --signed <folder>
+  --downloaded <folder> [--propose]`: fails unless the draft `v<version>` holds exactly what the job signed, complete and
+  for its commit, one `::error::` for each thing wrong. Nothing runs when a release is published, so what the draft holds
+  is what people get.
+  - `--package` (repeatable) is each package the app has: `ios.ipa`, `macos.zip`, `macos.dmg`, `android.apk`. The draft
+    must hold those, `builds.json`, `SHA256SUMS`, a Mac app's icon (with `macos.zip`) and, for a release, `proof.zip`
+    (`proof-diff.json` may be missing: a warning), and nothing else.
+  - `--signed` is the folder `sign` wrote and `attach` sent; `--downloaded` the draft's files, just downloaded (`gh release
+    download v<version> -D <folder>`). Each file is compared with the signed one, with GitHub's own checksum, with
+    SHA256SUMS and with its `builds.json` line (Production, this version, commit and bundle id), and the proof must be of
+    this version and commit, its tests passed.
+  - Draft it as a pre-release (`release draft --kind prerelease`) whatever it is. `--propose`, for a release, marks a
+    complete one a full release and looks again; one that isn't right any more is made a pre-release again. So an
+    unfinished draft can't be published as the latest.
 
 ## ci-bazel
 

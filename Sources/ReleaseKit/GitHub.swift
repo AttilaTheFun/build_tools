@@ -86,6 +86,13 @@ public struct GitHub: Sendable {
         }
     }
 
+    /// The release of `tag` as the draft's check reads it, a draft before a published one; nil where there's none.
+    func draft(tag: String) async throws -> DraftCheck.Draft? {
+        let named = try await pages("repos/\(repository)/releases").filter { $0["tag_name"] as? String == tag }
+        guard let item = named.first(where: { $0["draft"] as? Bool == true }) ?? named.first else { return nil }
+        return try JSONDecoder().decode(DraftCheck.Draft.self, from: JSONSerialization.data(withJSONObject: item))
+    }
+
     public func tags() async throws -> [String] {
         try await pages("repos/\(repository)/tags").compactMap { $0["name"] as? String }
     }

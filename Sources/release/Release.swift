@@ -8,8 +8,8 @@ import ReleaseKit
 struct ReleaseCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "release",
-        abstract: "A release's steps in its CI job: the build's version, the line's check, the draft and its assets.",
-        subcommands: [Version.self, CheckLine.self, Draft.self, Attach.self])
+        abstract: "A release's steps in its CI job: the build's version, the line's check, the draft, its assets and its check.",
+        subcommands: [Version.self, CheckLine.self, Draft.self, Attach.self, Check.self])
 }
 
 private func resolvedCommit(_ given: String?) throws -> String {
@@ -26,6 +26,9 @@ private func reportingErrors(_ body: () async throws -> Void) async throws {
         try await body()
     } catch let error as ReleaseError {
         FileHandle.standardError.write(Data("::error::\(error.description)\n".utf8))
+        throw ExitCode.failure
+    } catch let refused as DraftCheck.Refused {
+        for problem in refused.problems { FileHandle.standardError.write(Data("::error::the draft: \(problem)\n".utf8)) }
         throw ExitCode.failure
     }
 }
@@ -136,6 +139,56 @@ struct Attach: AsyncParsableCommand {
                     // At once, not when the program ends (`print` holds its lines in a job's log).
                     FileHandle.standardOutput.write(Data("release: \($0)\n".utf8))
                 }
+        }
+    }
+}
+
+struct Check: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Fail unless v<version>'s draft holds exactly what the job signed, complete and for this commit.")
+
+    @Argument(help: "The version drafted.")
+    var version: String
+
+    @Option(help: "The app's name, as `sign --app` had it (its files start with it, spaces made \"-\").")
+    var app: String
+
+    @Option(help: "The app's bundle id.")
+    var bundleID: String
+
+    @Option(help: "prerelease (the builds alone) or release (what the owner publishes: with proof.zip).")
+    var kind: String
+
+    @Option(help: "A package the draft has: ios.ipa, macos.zip, macos.dmg or android.apk; repeatable.")
+    var package: [String]
+
+    @Option(help: "The folder the job signed into.")
+    var signed: String
+
+    @Option(help: "The folder the draft's files were just downloaded into (`gh release download`).")
+    var downloaded: String
+
+    @Option(help: "The commit (default: GITHUB_SHA).")
+    var commit: String?
+
+    @Flag(help: "Mark a complete draft a full release, and look at it once more (a release's; a pre-release until then).")
+    var propose = false
+
+    func validate() throws {
+        guard let kind = DraftCheck.Expected.Kind(rawValue: kind) else { throw ValidationError("--kind is prerelease or release") }
+        guard !propose || kind == .release else { throw ValidationError("--propose is a release's (--kind release)") }
+    }
+
+    func run() async throws {
+        try await reportingErrors {
+            let expected = try DraftCheck.Expected(app: app, bundleID: bundleID, version: version, commit: try resolvedCommit(commit),
+                                                   kind: DraftCheck.Expected.Kind(rawValue: kind)!, packages: package)
+            let files = try DraftCheck.Files(downloaded: URL(fileURLWithPath: downloaded), signed: URL(fileURLWithPath: signed))
+            let said = try await Releasing(github: try GitHub.fromEnvironment()).check(expected, files: files, propose: propose)
+            for name in expected.optionalFiles.subtracting(files.downloaded.keys).sorted() {
+                print("::warning::v\(version)'s draft has no \(name)")
+            }
+            print("release: \(said)")
         }
     }
 }
