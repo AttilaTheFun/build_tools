@@ -113,7 +113,8 @@ draft_release.sh and attach_release.sh. It talks to GitHub's REST API itself (no
 - `release draft <version> --kind prerelease|release --notes <notes.md> --app <App>`: the draft release `v<version>`,
   "<App> <version>", at the commit; the draft of that tag brought up to date if there is one.
 - `release attach <tag> <folder>`: the folder's files attached to the release (one of the same name replaced), the
-  release waited for a minute if it isn't listed yet, and `builds.json` last; a folder without it may hold only the
+  release waited for a minute if it isn't listed yet, and `builds.json` last, each with its size and time in the log;
+  `--together <n>` sends up to n of the others at once (1 unless given); a folder without it may hold only the
   proof (`proof.zip`, `proof-diff.json`).
 
 ## ci-bazel

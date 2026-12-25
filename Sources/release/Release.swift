@@ -122,10 +122,20 @@ struct Attach: AsyncParsableCommand {
     @Argument(help: "The folder: the signed builds, builds.json, and anything else to attach.")
     var folder: String
 
+    @Option(help: "How many files are sent at once (builds.json always last, alone).")
+    var together = 1
+
+    func validate() throws {
+        guard (1...8).contains(together) else { throw ValidationError("--together is 1 to 8") }
+    }
+
     func run() async throws {
         try await reportingErrors {
             try await Releasing(github: try GitHub.fromEnvironment())
-                .attach(tag: tag, folder: URL(fileURLWithPath: folder)) { print("release: \($0)") }
+                .attach(tag: tag, folder: URL(fileURLWithPath: folder), together: together) {
+                    // At once, not when the program ends (`print` holds its lines in a job's log).
+                    FileHandle.standardOutput.write(Data("release: \($0)\n".utf8))
+                }
         }
     }
 }

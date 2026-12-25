@@ -231,6 +231,7 @@ public struct AppleSigner: Sendable {
             if package.hasSuffix(".ipa") ? !signIOS : !signMac { continue }
             let base = ((package as NSString).lastPathComponent as NSString).deletingPathExtension
             let folder = (work as NSString).appendingPathComponent("unpacked-\(base)")
+            var watch = Stopwatch()
             try await unpack(package, into: folder, unzip: unzip)
             if package.hasSuffix(".ipa") {
                 let payload = (folder as NSString).appendingPathComponent("Payload")
@@ -253,12 +254,13 @@ public struct AppleSigner: Sendable {
                 try stamp(appPath, info: (appPath as NSString).appendingPathComponent("Info.plist"), prefix: chosen.steps.last?.prefix)
                 try await carryOut(chosen.steps, platform: .ios, p12: file("\(chosen.kind.identity)-p12"), password: file("\(chosen.kind.identity)-password"), work: work)
                 // Said once it's so (Isomer, 2026-12-13: a summary printed first read as a success above the error).
-                print("== \(base).ipa: signed (\(chosen.kind.rawValue))")
+                say("== \(base).ipa: signed (\(chosen.kind.rawValue)) in \(watch.lap())")
                 let info = AppleBundle.info(appPath) ?? [:]
                 let target = (out as NSString).appendingPathComponent(outputName(base: base, info: info, platform: "ios", ext: "ipa"))
                 try? FileManager.default.removeItem(atPath: target)
                 let zipped = try await zip.run(["-qry", "-X", target, "."], in: folder)
                 guard zipped.ok else { throw SignError("\(base).ipa couldn't be zipped again: \(zipped.error)") }
+                say("== \((target as NSString).lastPathComponent): zipped in \(watch.lap())")
                 signed.append(Signed(path: target, description: try BuildDescription.apple(package: target, app: appPath, platform: "ios", name: app, commit: commit)))
             } else {
                 let apps = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".app") }
@@ -269,14 +271,19 @@ public struct AppleSigner: Sendable {
                 try stamp(appPath, info: (appPath as NSString).appendingPathComponent("Contents/Info.plist"), prefix: steps.last?.prefix)
                 try await carryOut(steps, platform: .mac, p12: file("\(macKind.identity)-p12"), password: file("\(macKind.identity)-password"),
                                    work: work, forNotarization: macKind.notarized)
-                if macKind.notarized { try await notarize(appPath, key: file("notary.json")) }
-                print("== \(apps[0]): " + (macKind.notarized ? "signed, notarized, stapled" : "signed (development)"))
+                say("== \(apps[0]): signed\(macKind.notarized ? "" : " (development)") in \(watch.lap())")
+                if macKind.notarized {
+                    try await notarize(appPath, key: file("notary.json"))
+                    say("== \(apps[0]): signed, notarized, stapled")
+                    _ = watch.lap()
+                }
                 let info = AppleBundle.info(appPath) ?? [:]
                 // Zipped again as ditto would: the app at the top, its links kept (-y).
                 let target = (out as NSString).appendingPathComponent(outputName(base: base, info: info, platform: "macos", ext: "zip"))
                 try? FileManager.default.removeItem(atPath: target)
                 let zipped = try await zip.run(["-qry", "-X", target, apps[0]], in: folder)
                 guard zipped.ok else { throw SignError("\(base).zip couldn't be zipped again: \(zipped.error)") }
+                say("== \((target as NSString).lastPathComponent): zipped in \(watch.lap())")
                 signed.append(Signed(path: target, description: try BuildDescription.apple(package: target, app: appPath, platform: "macos", name: app, commit: commit)))
                 if let dmg {
                     let name = info["CFBundleDisplayName"] as? String ?? info["CFBundleName"] as? String ?? base
@@ -292,8 +299,9 @@ public struct AppleSigner: Sendable {
                     let signing = try await rcodesign.run(["sign"] + p12Arguments(file("apple-developer-id-p12"), file("apple-developer-id-password"))
                                                           + ["--for-notarization", disk])
                     guard signing.ok else { throw SignError("rcodesign couldn't sign the disk image:\n\(signing.output)\(signing.error)") }
+                    say("== \((disk as NSString).lastPathComponent): made and signed in \(watch.lap())")
                     try await notarize(disk, key: file("notary.json"))
-                    print("== \((disk as NSString).lastPathComponent): made by dmg, signed, notarized, stapled")
+                    say("== \((disk as NSString).lastPathComponent): made by dmg, signed, notarized, stapled")
                     let inImage = (image as NSString).appendingPathComponent(apps[0])
                     signed.append(Signed(path: disk, description: try BuildDescription.apple(package: disk, app: inImage, platform: "macos", name: app,
                                                                                                commit: commit, icon: false)))
@@ -393,7 +401,7 @@ public struct AppleSigner: Sendable {
         var said: [String] = []
         if let variant { said.append("   BuildVariant: \(variant)") }
         if !additions.infoPlist.isEmpty { said.append("   Info.plist: \(additions.infoPlist.count) key\(additions.infoPlist.count == 1 ? "" : "s") added") }
-        for line in said { print(line) }
+        for line in said { say(line) }
         return said
     }
 
@@ -450,41 +458,90 @@ public struct AppleSigner: Sendable {
     /// How long to wait before each new ask about a submission whose wait failed, and before each new staple.
     static let resumeWaits: [Duration] = [.seconds(15), .seconds(30), .seconds(60), .seconds(120)]
 
-    /// Notarized and stapled: submitted, waited for and stapled in one go (`notary-submit --wait --staple`). A failure
-    /// that isn't Apple's verdict (Visor's release run 49199107717: one status poll of a submission that was uploaded
-    /// fine failed, "error sending request", and failed the release) is waited out: the submission's id kept, and asked
-    /// about again (`notary-wait <id>`) after each of `resumeWaits`; then the stapling, asked again the same way. A
-    /// submission Apple refused ("Invalid", "Rejected"), or one never made (no id said), fails at once.
+    /// How many times a file is sent to Apple when its upload fails, and how long an upload that failed is asked about
+    /// before it's sent again.
+    static let sends = 3, briefWait = 30
+
+    /// Notarized and stapled, a step at a time so the log can say how long each took: submitted (`notary-submit`, which
+    /// uploads it), waited for (`notary-wait <id>`), stapled. A wait or a stapling that fails without Apple's verdict
+    /// (Visor's release run 49199107717: one status poll failed, "error sending request", and failed the release) is
+    /// asked again after each of `resumeWaits`. A submission Apple refused ("Invalid", "Rejected"), or one never made
+    /// (no id said), fails at once.
+    ///
+    /// `notary-submit` that fails after saying its id failed to upload: nothing else is left to fail (rcodesign 0.29's
+    /// upload_s3_package). Apple keeps such a submission "In Progress" with nothing to work on, and `notary-wait` would
+    /// ask about it till its limit, ten minutes. So it's asked about once, briefly, in case only the upload's answer was
+    /// lost, then the file is sent again.
     static func notarize(_ path: String, key: String, run: ([String]) async throws -> Tool.Result,
-                         pause: (Duration) async -> Void, log: (String) -> Void = { print($0) }) async throws {
+                         pause: (Duration) async -> Void, log: (String) -> Void = say) async throws {
         let name = (path as NSString).lastPathComponent
-        let submitted = try await run(["notary-submit", "--api-key-file", key, "--wait", "--staple", path])
-        if submitted.ok { return }
-        var said = submitted.output + submitted.error
-        guard let id = submissionID(in: said), !refused(said) else { throw SignError("\(name) wasn't notarized and stapled:\n\(said)") }
-        var accepted = false
-        for wait in resumeWaits {
-            log("== \(name): waiting on its notarization failed (\(lastLine(said))); submission \(id) asked about again in \(wait)")
-            await pause(wait)
-            let waited = try await run(["notary-wait", "--api-key-file", key, id])
-            if waited.ok {
+        var watch = Stopwatch()
+        var said = "", id = ""
+        var accepted = false, sent = false
+        for attempt in 1...sends {
+            let submitted = try await run(["notary-submit", "--api-key-file", key, path])
+            said = submitted.output + submitted.error
+            guard let made = submissionID(in: said), !refused(said) else { throw SignError("\(name) wasn't notarized and stapled:\n\(said)") }
+            id = made
+            if submitted.ok {
+                log("== \(name): sent to Apple in \(watch.lap()) (submission \(id))")
+                sent = true
+                break
+            }
+            let failure = lastLine(said)
+            let asked = try await run(["notary-wait", "--api-key-file", key, "--max-wait-seconds", String(briefWait), id])
+            let answered = asked.output + asked.error
+            if refused(answered) { throw SignError("\(name) wasn't notarized (submission \(id)):\n\(answered)") }
+            if asked.ok, answer(in: answered) == "Accepted" {
                 accepted = true
                 break
             }
-            said = waited.output + waited.error
-            if refused(said) { break }
+            log("== \(name): its upload failed (\(failure)); submission \(id) isn't approved"
+                + (attempt < sends ? ", so it's sent again (\(attempt + 1) of \(sends))" : ""))
+        }
+        guard sent || accepted else { throw SignError("\(name) couldn't be uploaded to Apple, \(sends) times:\n\(said)") }
+        if sent {
+            for (index, wait) in ([Duration.zero] + resumeWaits).enumerated() {
+                if index > 0 {
+                    log("== \(name): waiting on its notarization failed (\(lastLine(said))); submission \(id) asked about again in \(wait)")
+                    await pause(wait)
+                }
+                let waited = try await run(["notary-wait", "--api-key-file", key, id])
+                said = waited.output + waited.error
+                // `notary-wait` ends well once Apple has answered, whatever the answer (rcodesign 0.29): its last poll says it.
+                if waited.ok {
+                    let answer = answer(in: said)
+                    accepted = answer.map { $0 == "Accepted" } ?? !refused(said)
+                    if answer == nil, accepted { log("== \(name): Apple's answer wasn't found in what rcodesign said; the stapling will tell") }
+                    break
+                }
+                if refused(said) { break }
+            }
         }
         guard accepted else { throw SignError("\(name) wasn't notarized (submission \(id)):\n\(said)") }
+        log("== \(name): approved by Apple after \(watch.lap())")
         for (index, wait) in ([Duration.zero] + resumeWaits).enumerated() {
             if index > 0 {
                 log("== \(name): stapling failed (\(lastLine(said))); again in \(wait)")
                 await pause(wait)
             }
             let stapled = try await run(["staple", path])
-            if stapled.ok { return }
+            if stapled.ok {
+                log("== \(name): stapled in \(watch.lap())")
+                return
+            }
             said = stapled.output + stapled.error
         }
         throw SignError("\(name) was notarized (submission \(id)) but couldn't be stapled:\n\(said)")
+    }
+
+    /// Apple's answer as rcodesign's last poll said it (`poll state after 35s: Accepted`); nil where it said none.
+    static func answer(in text: String) -> String? {
+        let mark = "poll state after "
+        guard let poll = text.split(whereSeparator: \.isNewline).last(where: { $0.contains(mark) }), let range = poll.range(of: mark),
+              let colon = poll[range.upperBound...].firstIndex(of: ":") else { return nil }
+        let state = poll[poll.index(after: colon)...].trimmingCharacters(in: .whitespaces).prefix { $0.isLetter }
+        return state.isEmpty ? nil : String(state)
     }
 
     /// The notary submission's id rcodesign said (`created submission ID: <uuid>`): the first UUID in what it printed.
@@ -543,7 +600,7 @@ public struct AppleSigner: Sendable {
                                                                              ext: ios ? "ipa" : "zip", variant: "AdHoc"))
             try? FileManager.default.removeItem(atPath: target)
             try FileManager.default.copyItem(atPath: package, toPath: target)
-            print("== \((target as NSString).lastPathComponent): copied unsigned")
+            say("== \((target as NSString).lastPathComponent): copied unsigned")
             var description = try BuildDescription.apple(package: target, app: appPath, platform: ios ? "ios" : "macos", name: app, commit: commit)
             // An experiment's build: AdHoc (Applications' experiment variant), and unsigned, so never offered as an
             // app's Alpha wherever its line lands (NCH).

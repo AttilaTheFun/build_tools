@@ -135,7 +135,7 @@ struct Apple: AsyncParsableCommand {
                 signed = try await signer.copyUnsigned(packages, out: out)
             }
             try record(signed.map(\.description.object), describe: describe, builds: builds)
-            for output in signed { print("\(unsigned ? "Copied" : "Signed"): \((output.path as NSString).lastPathComponent)") }
+            for output in signed { say("\(unsigned ? "Copied" : "Signed"): \((output.path as NSString).lastPathComponent)") }
         } catch let error as SignError {
             FileHandle.standardError.write(Data("sign apple: \(error)\n".utf8))
             throw ExitCode.failure
@@ -258,7 +258,7 @@ struct Android: AsyncParsableCommand {
                 path = output ?? ""
                 certificate = try await signer.sign(input, to: path, keys: source)
             }
-            print("Signed: \((path as NSString).lastPathComponent) (\(app)'s release key, certificate \(certificate))")
+            say("Signed: \((path as NSString).lastPathComponent) (\(app)'s release key, certificate \(certificate))")
             if describe != nil || builds != nil, let aapt2 {
                 if line == nil { line = try await AndroidSigner.describe(path, aapt2: aapt2, name: name, variant: variant, commit: commit) }
                 try record([line!.object], describe: describe, builds: builds)
