@@ -272,6 +272,29 @@ private func temporaryFolder() throws -> URL {
     #expect(renames.dropLast().allSatisfy { $0 < uploads.last! }, "builds.json after every other file is in place")
 }
 
+/// One build of an app a platform: a second in the same kind of file is refused with nothing sent.
+@Test func twoBuildsOfOneAppAreRefused() async throws {
+    func lines(_ builds: [(file: String, app: String, platform: String, variant: String)]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: builds.map {
+            ["file": $0.file, "bundleID": $0.app, "platform": $0.platform, "variant": $0.variant]
+        })
+    }
+    let one = [("Lab-1.2.3-ios.ipa", "lab", "ios", "Production"), ("Lab-1.2.3-macos.zip", "lab", "macos", "Production"),
+               ("Lab-1.2.3-macos.dmg", "lab", "macos", "Production"), ("Lab-1.2.3-android.apk", "lab", "android", "Production"),
+               ("Helper-1.2.3-macos.zip", "helper", "macos", "Production"), ("Lab-1.2.3-ios-adhoc.ipa", "lab", "ios", "AdHoc")]
+    #expect(Releasing.repeatedBuild(in: try lines(one)) == nil)
+    #expect(Releasing.repeatedBuild(in: Data("not JSON".utf8)) == nil)
+    let two = try lines(one + [("Lab-1.2.3-ios-alpha.ipa", "lab", "ios", "Alpha")])
+    #expect(Releasing.repeatedBuild(in: two)?.contains("Lab-1.2.3-ios.ipa and Lab-1.2.3-ios-alpha.ipa") == true)
+
+    let fake = FakeGitHub(releases: [release(5, "v1.2.3", draft: true)])
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try two.write(to: folder.appendingPathComponent("builds.json"))
+    await #expect(throws: ReleaseError.self) { try await releasing(fake).attach(tag: "v1.2.3", folder: folder, run: "77") { _ in } }
+    #expect(fake.sent.isEmpty)
+}
+
 @Test func aFailedUploadLeavesTheOldAssetInPlace() async throws {
     let fake = FakeGitHub(releases: [release(1, "v1.2.2"), release(5, "v1.2.3", draft: true)])
     fake.assets = [(40, "Images-1.2.3-macos.zip")]

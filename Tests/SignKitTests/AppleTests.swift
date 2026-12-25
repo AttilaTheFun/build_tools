@@ -526,6 +526,23 @@ private func profileXML(team: String, bundle: String) -> String {
     #expect(AppleBundle.info(app.path)?["SharedClientID"] as? String == "client-secret-value")
 }
 
+/// With no `--variant`: Production whatever main's builds said before, and AdHoc kept.
+@Test func theVariantIsProductionUnlessTheAppIsAdHoc() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("build-tools-variant-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let app = root.appendingPathComponent("Mac.app"), infoPath = app.appendingPathComponent("Contents/Info.plist").path
+    try makeBundle(app, id: "com.example.Mac", mac: true)
+    func stamped(_ variant: String?) throws -> String? {
+        try AppleSigner(rcodesign: nil, dmg: nil, ipaKinds: [.development], variant: variant, app: nil).stamp(app.path, info: infoPath)
+        return AppleBundle.info(app.path)?["BuildVariant"] as? String
+    }
+    #expect(try stamped(nil) == "Production", "none said")
+    #expect(try stamped("Alpha") == "Alpha", "the one asked for")
+    #expect(try stamped(nil) == "Production", "an Alpha's")
+    #expect(try stamped("AdHoc") == "AdHoc")
+    #expect(try stamped(nil) == "AdHoc", "an experiment's stays")
+}
+
 @Test func unsignedCopiesRefuseAdditions() async throws {
     let signer = try AppleSigner(rcodesign: nil, dmg: nil, ipaKinds: [.development], variant: nil, app: nil,
                                  additions: try AppleAdditions(appGroups: ["\(team).shared"]))
