@@ -75,7 +75,8 @@ public struct Releasing: Sendable {
     /// and only then is the old one deleted and the staged one renamed (p2prc#12: a delete that landed, then an upload
     /// that got a 502, lost a release's APK). `run` is the job's GITHUB_RUN_ID, else a fresh one.
     /// builds.json goes last, once every file it names is there. `together`: how many of the other files are sent at once.
-    /// Each file's line says its size and how long it took.
+    /// Each file's line says its size and how long it took. A builds.json with two builds of one app for one platform, in
+    /// one kind of file, is refused before anything is sent (`repeatedBuild`).
     public func attach(tag: String, folder: URL, together: Int = 1, run: String? = ProcessInfo.processInfo.environment["GITHUB_RUN_ID"],
                        waitForRelease: Duration = .seconds(60), log: (String) -> Void) async throws {
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { name in
@@ -89,6 +90,8 @@ public struct Releasing: Sendable {
                 throw ReleaseError("\(folder.path) has no builds.json")
             }
         }
+        let builds = try? Data(contentsOf: folder.appendingPathComponent("builds.json"))
+        if let twice = builds.flatMap(Self.repeatedBuild) { throw ReleaseError(twice) }
         // A draft just made can take a moment to be listed.
         let clock = ContinuousClock()
         let deadline = clock.now + waitForRelease
@@ -133,6 +136,24 @@ public struct Releasing: Sendable {
         let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.doubleValue ?? 0
         let took = started.duration(to: clock.now).components
         return "\(name) attached to \(tag) (\((size / 1e5).rounded() / 10) MB in \(took.seconds) s)"
+    }
+
+    /// Why a builds.json is refused: a release has one build of an app a platform, an Alpha until it's published
+    /// (2026-12-25), so a second one in the same kind of file (an `-alpha` copy) is a mistake. A Mac app's .zip and .dmg
+    /// are two kinds; AdHoc builds aren't a release's, so don't count. Nil where there's none, or it can't be read.
+    static func repeatedBuild(in json: Data) -> String? {
+        guard let lines = try? JSONSerialization.jsonObject(with: json) as? [[String: Any]] else { return nil }
+        var seen: [[String]: String] = [:]
+        for line in lines where line["variant"] as? String != "AdHoc" {
+            guard let file = line["file"] as? String, let bundleID = line["bundleID"] as? String,
+                  let platform = line["platform"] as? String else { continue }
+            let kind = (file as NSString).pathExtension.lowercased()
+            if let other = seen.updateValue(file, forKey: [bundleID, platform, kind]), other != file {
+                return "builds.json has two \(platform) builds of \(bundleID), \(other) and \(file): a release has one, "
+                    + "an Alpha until the release is published"
+            }
+        }
+        return nil
     }
 
     static func contentType(_ name: String) -> String {

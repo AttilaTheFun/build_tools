@@ -59,7 +59,7 @@ struct Apple: AsyncParsableCommand {
     @Flag(help: "Skip, saying so, a package whose platform's keys aren't here, rather than refusing.")
     var skipMissingKeys = false
 
-    @Option(help: "Each app's BuildVariant set before it's signed (Production, for a published release's promotion).")
+    @Option(help: "Each app's BuildVariant set before it's signed (default: Production; an app built as AdHoc stays that).")
     var variant: String?
 
     @Option(help: "The app's name across platforms: outputs named <App>-<version>-<platform>.<ext>.")
@@ -186,8 +186,8 @@ struct Android: AsyncParsableCommand {
     @Option(help: "The app's name across platforms in its line (default: its label).")
     var name: String?
 
-    @Option(help: "Its line's variant: the channel its signing was decided as (Production for a release's, Alpha for main's).")
-    var variant: String = "Alpha"
+    @Option(help: "Its line's variant (Production; AdHoc for an experiment's).")
+    var variant: String = "Production"
 
     @Option(help: "A file the signed APK's builds.json line is appended to, as one line of JSON (needs --aapt2).")
     var describe: String?

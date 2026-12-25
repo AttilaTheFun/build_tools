@@ -88,8 +88,9 @@ public struct AppleSigner: Sendable {
     public let skipMissingKeys: Bool
     /// The commit its builds are of, in their builds.json lines (else the job's, GITHUB_SHA).
     public let commit: String?
-    /// Each app's BuildVariant (its Info.plist's) set before it's signed, and a Mac app's stapled ticket taken out:
-    /// how a published release makes its tested Alphas Production.
+    /// Each app's BuildVariant (its Info.plist's) set before it's signed, and a Mac app's stapled ticket taken out. Nil:
+    /// Production, or AdHoc for a bundle that says so. An Alpha is the same build on a release that isn't published yet
+    /// (2026-12-25), so nothing in it says which it is.
     public let variant: String?
     /// The app's name across platforms: outputs named `<App>-<version>-<platform>.<ext>` (shireworks'
     /// RELEASE_ASSETS.md), else each package's own name.
@@ -399,18 +400,17 @@ public struct AppleSigner: Sendable {
     /// `prefix`: the app's chosen profile's App ID prefix, for `$(AppIdentifierPrefix)` in the added values (#21).
     @discardableResult
     func stamp(_ app: String, info path: String, prefix: String? = nil) throws -> [String] {
-        guard variant != nil || !additions.infoPlist.isEmpty else { return [] }
         guard let data = FileManager.default.contents(atPath: path) else { throw SignError("no Info.plist in \((app as NSString).lastPathComponent)") }
         guard var info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
             throw SignError("\((app as NSString).lastPathComponent)'s Info.plist isn't a dictionary")
         }
         info = try additions.filled(prefix: prefix).merged(into: info)
-        if let variant { info["BuildVariant"] = variant }
+        let variant = self.variant ?? (info["BuildVariant"] as? String == "AdHoc" ? "AdHoc" : "Production")
+        info["BuildVariant"] = variant
         // Written as XML, whatever it came as (Apple's platforms read either): PlistXML, not Foundation's bridging.
         try PlistXML.data(info).write(to: URL(fileURLWithPath: path))
         try? FileManager.default.removeItem(atPath: (app as NSString).appendingPathComponent("Contents/CodeResources"))
-        var said: [String] = []
-        if let variant { said.append("   BuildVariant: \(variant)") }
+        var said = ["   BuildVariant: \(variant)"]
         if !additions.infoPlist.isEmpty { said.append("   Info.plist: \(additions.infoPlist.count) key\(additions.infoPlist.count == 1 ? "" : "s") added") }
         for line in said { say(line) }
         return said

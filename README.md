@@ -31,7 +31,7 @@ secret service), are written to a private tmpfs folder alone, are never on a com
 tool ends.
 
 - `sign android` (with `--aapt2 <the repository's aapt2>`, `--describe` and `--builds` as `sign apple`'s: its
-  package, versionName, versionCode, label or `--name`, `--variant`, `"urlSchemes": []`): an APK signed with APK Signature Schemes v2 and v3 by the repository's own pinned apksigner, then
+  package, versionName, versionCode, label or `--name`, `--variant` (default Production), `"urlSchemes": []`): an APK signed with APK Signature Schemes v2 and v3 by the repository's own pinned apksigner, then
   verified as Android verifies it, and refused unless its one certificate is the pinned one. `--out <folder>` in place
   of the output path names it `<name or label>-<versionName>-android.apk` from the APK itself (with `--aapt2`);
   `--skip-missing-keys` skips, saying so as `sign apple` does, when its keystore isn't here. A keystore without a
@@ -55,12 +55,12 @@ tool ends.
   - An iPhone app's .ipa: its extensions, then the app, each with its own profile of `--ipa-kind` (development, the
     default, signed with the development identity; ad-hoc, app-store or enterprise, with the distribution one) and
     its entitlements made the profile's; every other piece of code with the same identity, deepest first.
-  - `--variant Production` sets each app's BuildVariant first (a published release promoting its Alphas); `--app
+  - Each app's BuildVariant is set to Production first (an app built as AdHoc stays that; `--variant <word>` sets
+    another): a release has one build a platform, an Alpha until the release is published. `--app
     <App>` names outputs `<App>-<version>-<platform>.<ext>` for a Production build, and
-    `<App>-<version>-<platform>-<variant>.<ext>` for any other (`Shireworks-0.44.1-ios-alpha.ipa`; from 0.11: a draft
-    holds its Alphas and its Production builds together, signed at once, so a publish needs no job); `--describe <file>` appends each output's builds.json
+    `<App>-<version>-<platform>-<variant>.<ext>` for any other (`Shireworks-0.44.1-ios-adhoc.ipa`); `--describe <file>` appends each output's builds.json
     line as a line of JSON, and `--builds <builds.json>` merges it into that array (an earlier line for the same file
-    replaced): file, app, bundleID, platform, version, buildNumber, variant (the bundle's BuildVariant, else Alpha),
+    replaced): file, app, bundleID, platform, version, buildNumber, variant (the bundle's BuildVariant),
     commit (`--commit`, else GITHUB_SHA), executableUUID (its executable's LC_UUID, the arm64 slice of a fat one),
     size, sha256, urlSchemes where it has some, and for a Mac app's .zip `icon` (`<App>-<version>-icon.png`, the
     largest PNG in its .icns, written beside it; its disk image's line has none), as shireworks' docs/RELEASE_ASSETS.md
