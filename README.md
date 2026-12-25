@@ -43,7 +43,9 @@ tool ends.
   from shireworks' tools/ci/apple_sign.sh and apple_profiles.py.
   - A Mac app's .zip (one .app at its top): Developer ID (hardened runtime, a timestamp), its Developer ID profile
     embedded and its entitlements made the profile's when there's one for it, notarized and stapled; with `--dmg
-    <dmg>`, its disk image beside it (the app and an Applications link), signed, notarized and stapled too. A Mac app
+    <dmg>`, its disk image beside it (the app and an Applications link), signed, notarized and stapled too: only the
+    image is sent to Apple, and the .zip's app is stapled with the ticket that gives it (notarized separately, with a
+    warning in the log, where there's none). The image's own copy isn't stapled; the image's ticket covers it. A Mac app
     asking for an entitlement only a profile allows (keychain groups, push, a `group.*` app group), with no profile
     for it, is refused: macOS would kill it at launch, and notarizing doesn't catch that.
   - `--mac-kind development`: a Mac app's .zip signed with the Apple Development identity and its Mac development

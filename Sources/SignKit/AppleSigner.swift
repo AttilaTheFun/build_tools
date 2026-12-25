@@ -272,39 +272,50 @@ public struct AppleSigner: Sendable {
                 try await carryOut(steps, platform: .mac, p12: file("\(macKind.identity)-p12"), password: file("\(macKind.identity)-password"),
                                    work: work, forNotarization: macKind.notarized)
                 say("== \(apps[0]): signed\(macKind.notarized ? "" : " (development)") in \(watch.lap())")
-                if macKind.notarized {
-                    try await notarize(appPath, key: file("notary.json"))
-                    say("== \(apps[0]): signed, notarized, stapled")
-                    _ = watch.lap()
-                }
                 let info = AppleBundle.info(appPath) ?? [:]
-                // Zipped again as ditto would: the app at the top, its links kept (-y).
-                let target = (out as NSString).appendingPathComponent(outputName(base: base, info: info, platform: "macos", ext: "zip"))
-                try? FileManager.default.removeItem(atPath: target)
-                let zipped = try await zip.run(["-qry", "-X", target, apps[0]], in: folder)
-                guard zipped.ok else { throw SignError("\(base).zip couldn't be zipped again: \(zipped.error)") }
-                say("== \((target as NSString).lastPathComponent): zipped in \(watch.lap())")
-                signed.append(Signed(path: target, description: try BuildDescription.apple(package: target, app: appPath, platform: "macos", name: app, commit: commit)))
+                // Where the app is zipped from: with a disk image, the folder that was made of, its app stapled there.
+                var holding = folder
+                var disk: String?
                 if let dmg {
+                    // Notarized once, in its disk image: Apple's ticket for the image covers the app in it and is found for
+                    // the app by itself, so the .zip's copy is stapled with no round of its own. The image's copy isn't
+                    // (that would change the image): the image's own stapled ticket is what macOS reads offline.
                     let name = info["CFBundleDisplayName"] as? String ?? info["CFBundleName"] as? String ?? base
                     let image = (work as NSString).appendingPathComponent("image-\(base)")
                     try FileManager.default.createDirectory(atPath: image, withIntermediateDirectories: false)
                     try FileManager.default.moveItem(atPath: appPath, toPath: (image as NSString).appendingPathComponent(apps[0]))
                     try FileManager.default.createSymbolicLink(atPath: (image as NSString).appendingPathComponent("Applications"),
                                                                withDestinationPath: "/Applications")
-                    let disk = (out as NSString).appendingPathComponent(outputName(base: base, info: info, platform: "macos", ext: "dmg"))
-                    try? FileManager.default.removeItem(atPath: disk)
-                    let made = try await dmg.run(["create", "--volname", name, "--srcfolder", image, "--format", "UDZO", disk])
+                    let target = (out as NSString).appendingPathComponent(outputName(base: base, info: info, platform: "macos", ext: "dmg"))
+                    try? FileManager.default.removeItem(atPath: target)
+                    let made = try await dmg.run(["create", "--volname", name, "--srcfolder", image, "--format", "UDZO", target])
                     guard made.ok else { throw SignError("dmg couldn't make the disk image: \(made.error)") }
                     let signing = try await rcodesign.run(["sign"] + p12Arguments(file("apple-developer-id-p12"), file("apple-developer-id-password"))
-                                                          + ["--for-notarization", disk])
+                                                          + ["--for-notarization", target])
                     guard signing.ok else { throw SignError("rcodesign couldn't sign the disk image:\n\(signing.output)\(signing.error)") }
-                    say("== \((disk as NSString).lastPathComponent): made and signed in \(watch.lap())")
-                    try await notarize(disk, key: file("notary.json"))
-                    say("== \((disk as NSString).lastPathComponent): made by dmg, signed, notarized, stapled")
-                    let inImage = (image as NSString).appendingPathComponent(apps[0])
-                    signed.append(Signed(path: disk, description: try BuildDescription.apple(package: disk, app: inImage, platform: "macos", name: app,
-                                                                                               commit: commit, icon: false)))
+                    say("== \((target as NSString).lastPathComponent): made and signed in \(watch.lap())")
+                    try await notarize(target, key: file("notary.json"))
+                    say("== \((target as NSString).lastPathComponent): made by dmg, signed, notarized, stapled")
+                    disk = target
+                    holding = image
+                    try await staple((image as NSString).appendingPathComponent(apps[0]), key: file("notary.json"))
+                } else if macKind.notarized {
+                    try await notarize(appPath, key: file("notary.json"))
+                }
+                if macKind.notarized { say("== \(apps[0]): signed, notarized, stapled") }
+                _ = watch.lap()
+                let app = (holding as NSString).appendingPathComponent(apps[0])
+                // Zipped again as ditto would: the app at the top, its links kept (-y).
+                let target = (out as NSString).appendingPathComponent(outputName(base: base, info: info, platform: "macos", ext: "zip"))
+                try? FileManager.default.removeItem(atPath: target)
+                let zipped = try await zip.run(["-qry", "-X", target, apps[0]], in: holding)
+                guard zipped.ok else { throw SignError("\(base).zip couldn't be zipped again: \(zipped.error)") }
+                say("== \((target as NSString).lastPathComponent): zipped in \(watch.lap())")
+                signed.append(Signed(path: target, description: try BuildDescription.apple(package: target, app: app, platform: "macos",
+                                                                                           name: self.app, commit: commit)))
+                if let disk {
+                    signed.append(Signed(path: disk, description: try BuildDescription.apple(package: disk, app: app, platform: "macos",
+                                                                                             name: self.app, commit: commit, icon: false)))
                 }
             }
         }
@@ -453,6 +464,34 @@ public struct AppleSigner: Sendable {
     func notarize(_ path: String, key: String) async throws {
         let rcodesign = try self.rcodesign
         try await Self.notarize(path, key: key, run: { try await rcodesign.run($0) }, pause: { try? await Task.sleep(for: $0) })
+    }
+
+    private func staple(_ app: String, key: String) async throws {
+        let rcodesign = try self.rcodesign
+        try await Self.staple(app, key: key, run: { try await rcodesign.run($0) }, pause: { try? await Task.sleep(for: $0) })
+    }
+
+    /// How long to wait before each new staple of an app notarized in its disk image: its ticket may come a little after.
+    static let ticketWaits: [Duration] = [.seconds(5), .seconds(15), .seconds(30)]
+
+    /// An app notarized in its disk image, stapled with its own ticket. Where none is found after `ticketWaits`, it's
+    /// notarized by itself, as every app was before (a second round with Apple), and the log says so.
+    static func staple(_ app: String, key: String, run: ([String]) async throws -> Tool.Result, pause: (Duration) async -> Void,
+                       log: (String) -> Void = say) async throws {
+        let name = (app as NSString).lastPathComponent
+        var watch = Stopwatch()
+        var said = ""
+        for wait in [Duration.zero] + ticketWaits {
+            if wait != .zero { await pause(wait) }
+            let stapled = try await run(["staple", app])
+            if stapled.ok {
+                log("== \(name): stapled in \(watch.lap()), from its disk image's notarization")
+                return
+            }
+            said = stapled.output + stapled.error
+        }
+        log("::warning::\(name): no ticket of its own from its disk image's notarization (\(lastLine(said))), so it's notarized separately")
+        try await notarize(app, key: key, run: run, pause: pause, log: log)
     }
 
     /// How long to wait before each new ask about a submission whose wait failed, and before each new staple.

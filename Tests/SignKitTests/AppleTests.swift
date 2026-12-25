@@ -646,6 +646,32 @@ private func profileXML(team: String, bundle: String) -> String {
         #expect(Stopwatch.words(.milliseconds(420)) == "0.4 s" && Stopwatch.words(.milliseconds(41_300)) == "41 s")
     }
 
+    /// An app notarized in its disk image is stapled with no round of its own; its ticket may come a little late.
+    @Test func anAppIsStapledFromItsDiskImagesNotarization() async throws {
+        var made: [[String]] = [], said: [String] = [], pauses: [Duration] = []
+        try await AppleSigner.staple("/tmp/Lab.app", key: "k", run: { arguments in
+            made.append(arguments)
+            return result(made.count == 2, "ticket lookup failed")
+        }, pause: { pauses.append($0) }, log: { said.append($0) })
+        #expect(made == [["staple", "/tmp/Lab.app"], ["staple", "/tmp/Lab.app"]] && pauses == [.seconds(5)])
+        #expect(said.count == 1 && said[0].hasSuffix("from its disk image's notarization"))
+    }
+
+    /// With no ticket found it's notarized by itself, and the log says so.
+    @Test func anAppWithNoTicketFromItsDiskImageIsNotarizedItself() async throws {
+        var made: [String] = [], said: [String] = []
+        try await AppleSigner.staple("/tmp/Lab.app", key: "k", run: { arguments in
+            made.append(arguments[0])
+            switch arguments[0] {
+            case "notary-submit": return result(true, "created submission ID: \(id)")
+            case "notary-wait": return result(true, "poll state after 33s: Accepted")
+            default: return result(made.contains("notary-wait"), "ticket lookup failed")
+            }
+        }, pause: { _ in }, log: { said.append($0) })
+        #expect(made == ["staple", "staple", "staple", "staple", "notary-submit", "notary-wait", "staple"])
+        #expect(said.first?.hasPrefix("::warning::Lab.app: no ticket of its own") == true)
+    }
+
     /// `notary-wait` ends well on a refusal too: its last poll is what counts.
     @Test func aRefusalTheWaitDoesntFailOnIsOne() async throws {
         var made: [String] = []
