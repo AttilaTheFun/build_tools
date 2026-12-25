@@ -620,11 +620,12 @@ private func profileXML(team: String, bundle: String) -> String {
 
     @Test func aDroppedPollIsWaitedOutByItsSubmission() async throws {
         let calls = try await notarize([
-            "notary-submit": [result(false, "created submission ID: \(id)\nError: error sending request for url (https://appstoreconnect.apple.com/notary/v2/submissions/\(id))")],
-            "notary-wait": [result(false, "Error: error sending request"), result(true, "status: Accepted")],
+            "notary-submit": [result(true, "created submission ID: \(id)")],
+            "notary-wait": [result(false, "Error: error sending request for url (https://appstoreconnect.apple.com/notary/v2/submissions/\(id))"),
+                            result(false, "Error: error sending request"), result(true, "poll state after 0s: Accepted")],
         ])
-        #expect(calls.made.map(\.first!) == ["notary-submit", "notary-wait", "notary-wait", "staple"])
-        #expect(calls.made[1] == ["notary-wait", "--api-key-file", "notary.json", id])
+        #expect(calls.made.map(\.first!) == ["notary-submit", "notary-wait", "notary-wait", "notary-wait", "staple"])
+        #expect(calls.made[3] == ["notary-wait", "--api-key-file", "notary.json", id])
         #expect(calls.pauses == [.seconds(15), .seconds(30)])
     }
 
@@ -671,7 +672,7 @@ private func profileXML(team: String, bundle: String) -> String {
             var waits = [result(false, "status: Invalid")]
             try await AppleSigner.notarize("/tmp/A.app", key: "k", run: { arguments in
                 calls.made.append(arguments)
-                if arguments[0] == "notary-submit" { return result(false, "created submission ID: \(id)\nError: error sending request") }
+                if arguments[0] == "notary-submit" { return result(true, "created submission ID: \(id)") }
                 return waits.isEmpty ? result(true, "") : waits.removeFirst()
             }, pause: { calls.pauses.append($0) }, log: { _ in })
         }
@@ -679,16 +680,69 @@ private func profileXML(team: String, bundle: String) -> String {
     }
 
     @Test func stillDroppedAfterEveryWaitFails() async throws {
-        let failing = Array(repeating: result(false, "Error: error sending request"), count: 4)
+        let failing = Array(repeating: result(false, "Error: error sending request"), count: AppleSigner.resumeWaits.count + 1)
         await #expect(throws: SignError.self) {
-            _ = try await notarize(["notary-submit": [result(false, "created submission ID: \(id)\nError: timed out")], "notary-wait": failing])
+            _ = try await notarize(["notary-submit": [result(true, "created submission ID: \(id)")], "notary-wait": failing])
         }
+    }
+
+    /// Runs `notarize` with answers in order; what it ran, said, and whether it went well.
+    private func scripted(_ answers: [Tool.Result]) async -> (made: [[String]], said: [String], ok: Bool) {
+        var left = answers, made: [[String]] = [], said: [String] = []
+        do {
+            try await AppleSigner.notarize("/tmp/Lab.dmg", key: "k", run: { arguments in
+                made.append(arguments)
+                return left.isEmpty ? result(false, "nothing scripted") : left.removeFirst()
+            }, pause: { _ in Issue.record("nothing to wait out") }, log: { said.append($0) })
+            return (made, said, true)
+        } catch { return (made, said, false) }
+    }
+
+    /// An upload that failed leaves a submission Apple never works on: asked about once, briefly, then sent again.
+    @Test func aFailedUploadIsSentAgain() async {
+        let second = "7d5d2f3b-1b2c-4d3e-8f90-0123456789ab"
+        let run = await scripted([
+            result(false, "created submission ID: \(id)\nError: s3 upload error: dispatch failure: timeout"),
+            result(false, "poll state after 0s: InProgress\nError: notarization wait limit reached"),
+            result(true, "created submission ID: \(second)"),
+            result(true, "poll state after 40s: Accepted"),
+            result(true, "stapled"),
+        ])
+        #expect(run.ok)
+        #expect(run.made.map(\.first!) == ["notary-submit", "notary-wait", "notary-submit", "notary-wait", "staple"])
+        #expect(run.made[1] == ["notary-wait", "--api-key-file", "k", "--max-wait-seconds", "30", id])
+        #expect(run.made[3] == ["notary-wait", "--api-key-file", "k", second], "the one that was sent is waited for")
+        #expect(run.said.first?.contains("sent again (2 of 3)") == true && run.said.first?.contains("dispatch failure") == true)
+    }
+
+    /// Only the upload's answer was lost: approved, so not sent again.
+    @Test func aFailedUploadAppleHasAnywayIsKept() async {
+        let run = await scripted([result(false, "created submission ID: \(id)\nError: timeout"),
+                                  result(true, "poll state after 21s: Accepted"), result(true, "stapled")])
+        #expect(run.ok && run.made.map(\.first!) == ["notary-submit", "notary-wait", "staple"])
+    }
+
+    @Test func aFailedUploadAppleRefusedOrThatFailsEveryTimeFails() async {
+        let failed = result(false, "created submission ID: \(id)\nError: timeout")
+        let refused = await scripted([failed, result(true, "poll state after 3s: Invalid")])
+        #expect(!refused.ok && refused.made.count == 2)
+        let never = await scripted([failed, result(false, "limit"), failed, result(false, "limit"), failed, result(false, "limit")])
+        #expect(!never.ok && never.made.map(\.first!) == ["notary-submit", "notary-wait", "notary-submit", "notary-wait", "notary-submit", "notary-wait"])
+    }
+
+    /// A wait that ended well without a "poll state" line: a refusal in it counts, else the log says so and the stapling tells.
+    @Test func anAnswerThatIsntFoundIsSaidAndStapled() async {
+        let sent = result(true, "created submission ID: \(id)")
+        let unclear = await scripted([sent, result(true, "done"), result(true, "stapled")])
+        #expect(unclear.ok && unclear.said.contains { $0.contains("answer wasn't found") })
+        let refused = await scripted([sent, result(true, "status: Invalid")])
+        #expect(!refused.ok && refused.made.count == 2, "not stapled")
     }
 
     @Test func aFailedStapleIsAskedAgain() async throws {
         let calls = try await notarize([
-            "notary-submit": [result(false, "created submission ID: \(id)\nError: stapling: error sending request")],
-            "notary-wait": [result(true, "status: Accepted")],
+            "notary-submit": [result(true, "created submission ID: \(id)")],
+            "notary-wait": [result(true, "poll state after 0s: Accepted")],
             "staple": [result(false, "Error: error sending request"), result(true, "stapled")],
         ])
         #expect(calls.made.map(\.first!) == ["notary-submit", "notary-wait", "staple", "staple"])

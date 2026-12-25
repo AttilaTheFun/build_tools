@@ -458,34 +458,65 @@ public struct AppleSigner: Sendable {
     /// How long to wait before each new ask about a submission whose wait failed, and before each new staple.
     static let resumeWaits: [Duration] = [.seconds(15), .seconds(30), .seconds(60), .seconds(120)]
 
+    /// How many times a file is sent to Apple when its upload fails, and how long an upload that failed is asked about
+    /// before it's sent again.
+    static let sends = 3, briefWait = 30
+
     /// Notarized and stapled, a step at a time so the log can say how long each took: submitted (`notary-submit`, which
     /// uploads it), waited for (`notary-wait <id>`), stapled. A wait or a stapling that fails without Apple's verdict
     /// (Visor's release run 49199107717: one status poll failed, "error sending request", and failed the release) is
     /// asked again after each of `resumeWaits`. A submission Apple refused ("Invalid", "Rejected"), or one never made
     /// (no id said), fails at once.
+    ///
+    /// `notary-submit` that fails after saying its id failed to upload: nothing else is left to fail (rcodesign 0.29's
+    /// upload_s3_package). Apple keeps such a submission "In Progress" with nothing to work on, and `notary-wait` would
+    /// ask about it till its limit, ten minutes. So it's asked about once, briefly, in case only the upload's answer was
+    /// lost, then the file is sent again.
     static func notarize(_ path: String, key: String, run: ([String]) async throws -> Tool.Result,
                          pause: (Duration) async -> Void, log: (String) -> Void = say) async throws {
         let name = (path as NSString).lastPathComponent
         var watch = Stopwatch()
-        let submitted = try await run(["notary-submit", "--api-key-file", key, path])
-        var said = submitted.output + submitted.error
-        guard let id = submissionID(in: said), !refused(said) else { throw SignError("\(name) wasn't notarized and stapled:\n\(said)") }
-        if submitted.ok { log("== \(name): sent to Apple in \(watch.lap()) (submission \(id))") }
-        var accepted = false
-        // Asked at once where it was sent; first after a pause where the sending didn't say it ended well.
-        for (index, wait) in ((submitted.ok ? [Duration.zero] : []) + resumeWaits).enumerated() {
-            if index > 0 || !submitted.ok {
-                log("== \(name): waiting on its notarization failed (\(lastLine(said))); submission \(id) asked about again in \(wait)")
-                await pause(wait)
-            }
-            let waited = try await run(["notary-wait", "--api-key-file", key, id])
-            said = waited.output + waited.error
-            // `notary-wait` ends well once Apple has answered, whatever the answer (rcodesign 0.29): its last poll says it.
-            if waited.ok {
-                accepted = (answer(in: said) ?? "Accepted") == "Accepted"
+        var said = "", id = ""
+        var accepted = false, sent = false
+        for attempt in 1...sends {
+            let submitted = try await run(["notary-submit", "--api-key-file", key, path])
+            said = submitted.output + submitted.error
+            guard let made = submissionID(in: said), !refused(said) else { throw SignError("\(name) wasn't notarized and stapled:\n\(said)") }
+            id = made
+            if submitted.ok {
+                log("== \(name): sent to Apple in \(watch.lap()) (submission \(id))")
+                sent = true
                 break
             }
-            if refused(said) { break }
+            let failure = lastLine(said)
+            let asked = try await run(["notary-wait", "--api-key-file", key, "--max-wait-seconds", String(briefWait), id])
+            let answered = asked.output + asked.error
+            if refused(answered) { throw SignError("\(name) wasn't notarized (submission \(id)):\n\(answered)") }
+            if asked.ok, answer(in: answered) == "Accepted" {
+                accepted = true
+                break
+            }
+            log("== \(name): its upload failed (\(failure)); submission \(id) isn't approved"
+                + (attempt < sends ? ", so it's sent again (\(attempt + 1) of \(sends))" : ""))
+        }
+        guard sent || accepted else { throw SignError("\(name) couldn't be uploaded to Apple, \(sends) times:\n\(said)") }
+        if sent {
+            for (index, wait) in ([Duration.zero] + resumeWaits).enumerated() {
+                if index > 0 {
+                    log("== \(name): waiting on its notarization failed (\(lastLine(said))); submission \(id) asked about again in \(wait)")
+                    await pause(wait)
+                }
+                let waited = try await run(["notary-wait", "--api-key-file", key, id])
+                said = waited.output + waited.error
+                // `notary-wait` ends well once Apple has answered, whatever the answer (rcodesign 0.29): its last poll says it.
+                if waited.ok {
+                    let answer = answer(in: said)
+                    accepted = answer.map { $0 == "Accepted" } ?? !refused(said)
+                    if answer == nil, accepted { log("== \(name): Apple's answer wasn't found in what rcodesign said; the stapling will tell") }
+                    break
+                }
+                if refused(said) { break }
+            }
         }
         guard accepted else { throw SignError("\(name) wasn't notarized (submission \(id)):\n\(said)") }
         log("== \(name): approved by Apple after \(watch.lap())")
