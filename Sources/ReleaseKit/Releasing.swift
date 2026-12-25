@@ -74,8 +74,10 @@ public struct Releasing: Sendable {
     /// The release never goes without a file it had: each is uploaded under a staged name (`new-<run>-<name>`) first,
     /// and only then is the old one deleted and the staged one renamed (p2prc#12: a delete that landed, then an upload
     /// that got a 502, lost a release's APK). `run` is the job's GITHUB_RUN_ID, else a fresh one.
-    public func attach(tag: String, folder: URL, run: String? = ProcessInfo.processInfo.environment["GITHUB_RUN_ID"],
-                       waitForRelease: Duration = .seconds(60), log: (String) -> Void = { print($0) }) async throws {
+    /// builds.json goes last, once every file it names is there. `together`: how many of the other files are sent at once.
+    /// Each file's line says its size and how long it took.
+    public func attach(tag: String, folder: URL, together: Int = 1, run: String? = ProcessInfo.processInfo.environment["GITHUB_RUN_ID"],
+                       waitForRelease: Duration = .seconds(60), log: (String) -> Void) async throws {
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { name in
             var isDirectory: ObjCBool = false
             return FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path, isDirectory: &isDirectory) && !isDirectory.boolValue
@@ -97,19 +99,40 @@ public struct Releasing: Sendable {
         }
         guard let release else { throw ReleaseError("no release \(tag) in \(github.repository)") }
         let stage = "new-\(run.flatMap { $0.isEmpty ? nil : $0 } ?? String(UUID().uuidString.prefix(8)).lowercased())-"
-        for name in files + (names.contains("builds.json") ? ["builds.json"] : []) {
-            // A staged copy an earlier run of this job left goes first.
-            for leftover in try await github.assets(release: release.id) where leftover.name == stage + name {
-                try await github.deleteAsset(id: leftover.id)
+        let id = release.id
+        try await withThrowingTaskGroup(of: String.self) { group in
+            var waiting = files[...]
+            for _ in 0..<max(1, together) {
+                guard let name = waiting.popFirst() else { break }
+                group.addTask { try await attach(name, of: folder, to: tag, release: id, stage: stage) }
             }
-            let staged = try await github.upload(release: release.id, name: stage + name, type: Self.contentType(name),
-                                                 file: folder.appendingPathComponent(name))
-            for old in try await github.assets(release: release.id) where old.name == name {
-                try await github.deleteAsset(id: old.id)
+            // Each one done makes room for the next; one that fails stops the rest.
+            while let took = try await group.next() {
+                log(took)
+                if let name = waiting.popFirst() { group.addTask { try await attach(name, of: folder, to: tag, release: id, stage: stage) } }
             }
-            try await github.renameAsset(id: staged.id, to: name)
-            log("\(name) attached to \(tag)")
         }
+        if names.contains("builds.json") {
+            log(try await attach("builds.json", of: folder, to: tag, release: id, stage: stage))
+        }
+    }
+
+    /// One file put on the release in its place (above): what its line says, its size and how long it took with it.
+    private func attach(_ name: String, of folder: URL, to tag: String, release: Int, stage: String) async throws -> String {
+        let clock = ContinuousClock(), started = clock.now
+        // A staged copy an earlier run of this job left goes first.
+        for leftover in try await github.assets(release: release) where leftover.name == stage + name {
+            try await github.deleteAsset(id: leftover.id)
+        }
+        let file = folder.appendingPathComponent(name)
+        let staged = try await github.upload(release: release, name: stage + name, type: Self.contentType(name), file: file)
+        for old in try await github.assets(release: release) where old.name == name {
+            try await github.deleteAsset(id: old.id)
+        }
+        try await github.renameAsset(id: staged.id, to: name)
+        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.doubleValue ?? 0
+        let took = started.duration(to: clock.now).components
+        return "\(name) attached to \(tag) (\((size / 1e5).rounded() / 10) MB in \(took.seconds) s)"
     }
 
     static func contentType(_ name: String) -> String {

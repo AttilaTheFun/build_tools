@@ -244,13 +244,32 @@ private func temporaryFolder() throws -> URL {
     }
     var said: [String] = []
     try await releasing(fake).attach(tag: "v1.2.3", folder: folder, run: "77") { said.append($0) }
-    #expect(said == ["Images-1.2.3-icon.png attached to v1.2.3", "Images-1.2.3-macos.zip attached to v1.2.3", "builds.json attached to v1.2.3"])
+    #expect(said == ["Images-1.2.3-icon.png", "Images-1.2.3-macos.zip", "builds.json"].map { "\($0) attached to v1.2.3 (0.0 MB in 0 s)" })
     #expect(fake.assetNames == ["Images-1.2.3-icon.png", "Images-1.2.3-macos.zip", "builds.json"])
     // Staged first, the old one deleted only after: the release is never without the zip.
     let order = fake.sent.map { "\($0.method) \($0.path)" }
     let upload = try #require(order.firstIndex { $0 == "POST /repos/o/r/releases/5/assets" })
     let delete = try #require(order.firstIndex { $0 == "DELETE /repos/o/r/releases/assets/40" })
     #expect(upload < delete)
+}
+
+/// Several at once (`--together`): every file there, each once, and builds.json sent only when the rest are in place.
+@Test func filesSentTogetherAreAllThereBeforeBuildsJSON() async throws {
+    let fake = FakeGitHub(releases: [release(1, "v1.2.2"), release(5, "v1.2.3", draft: true)])
+    fake.assets = [(40, "a.zip")]
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let names = ["a.zip", "b.dmg", "c.ipa", "d.apk", "e.png"]
+    for name in names + ["builds.json"] { try Data(name.utf8).write(to: folder.appendingPathComponent(name)) }
+    var said: [String] = []
+    try await releasing(fake).attach(tag: "v1.2.3", folder: folder, together: 3, run: "77") { said.append($0) }
+    #expect(fake.assetNames.sorted() == (names + ["builds.json"]).sorted())
+    #expect(said.count == 6 && said.last?.hasPrefix("builds.json attached") == true)
+    let order = fake.sent.map { "\($0.method) \($0.path)" }
+    let uploads = order.indices.filter { order[$0] == "POST /repos/o/r/releases/5/assets" }
+    let renames = order.indices.filter { order[$0].hasPrefix("PATCH") }
+    #expect(uploads.count == 6 && renames.count == 6)
+    #expect(renames.dropLast().allSatisfy { $0 < uploads.last! }, "builds.json after every other file is in place")
 }
 
 @Test func aFailedUploadLeavesTheOldAssetInPlace() async throws {

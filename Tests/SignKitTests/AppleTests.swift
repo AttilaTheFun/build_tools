@@ -628,6 +628,36 @@ private func profileXML(team: String, bundle: String) -> String {
         #expect(calls.pauses == [.seconds(15), .seconds(30)])
     }
 
+    /// Sent, waited for and stapled, each step's time in the log.
+    @Test func aNotarizationIsThreeStepsEachWithItsTime() async throws {
+        var said: [String] = [], made: [String] = []
+        try await AppleSigner.notarize("/tmp/Lab.dmg", key: "k", run: { arguments in
+            made.append(arguments[0])
+            switch arguments[0] {
+            case "notary-submit": return result(true, "created submission ID: \(id)")
+            case "notary-wait": return result(true, "poll state after 0s: InProgress\npoll state after 33s: Accepted")
+            default: return result(true, "")
+            }
+        }, pause: { _ in Issue.record("nothing to wait out") }, log: { said.append($0) })
+        #expect(made == ["notary-submit", "notary-wait", "staple"])
+        #expect(said.count == 3 && said[0].hasPrefix("== Lab.dmg: sent to Apple in 0.") && said[1].hasPrefix("== Lab.dmg: approved by Apple after")
+                && said[2].hasPrefix("== Lab.dmg: stapled in"))
+        #expect(Stopwatch.words(.milliseconds(420)) == "0.4 s" && Stopwatch.words(.milliseconds(41_300)) == "41 s")
+    }
+
+    /// `notary-wait` ends well on a refusal too: its last poll is what counts.
+    @Test func aRefusalTheWaitDoesntFailOnIsOne() async throws {
+        var made: [String] = []
+        await #expect(throws: SignError.self) {
+            try await AppleSigner.notarize("/tmp/Lab.dmg", key: "k", run: { arguments in
+                made.append(arguments[0])
+                return arguments[0] == "notary-submit" ? result(true, "created submission ID: \(id)")
+                    : result(true, "poll state after 0s: InProgress\npoll state after 35s: Invalid")
+            }, pause: { _ in }, log: { _ in })
+        }
+        #expect(made == ["notary-submit", "notary-wait"], "not stapled")
+    }
+
     @Test func aRefusedOrUnmadeSubmissionFailsAtOnce() async throws {
         await #expect(throws: SignError.self) {
             _ = try await notarize(["notary-submit": [result(false, "created submission ID: \(id)\nstatus: Invalid")]])
