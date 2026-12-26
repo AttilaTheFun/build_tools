@@ -27,6 +27,10 @@ public struct BuildDescription: Sendable {
     /// lists only the builds signed for it. Never the UDIDs themselves (a public repository's release carries the line).
     /// Nil for any other package, or a profile listing no devices.
     public var devices: [String]?
+    /// When an .ipa's signing ends, in ISO 8601 (UTC): the earlier of its embedded profile's end and that of the
+    /// certificate that signed it (shireworks#746). iOS then refuses to install it, and may refuse to open it, so
+    /// Applications says so beforehand. Nil for any other package, or where it can't be read.
+    public var expires: String?
 
     /// Its line, as builds.json holds it: `urlSchemes` only where it has some (an Android app's always), `icon`
     /// only where there is one.
@@ -38,6 +42,7 @@ public struct BuildDescription: Sendable {
         if !signed { line["signed"] = false }
         if !urlSchemes.isEmpty || platform == "android" { line["urlSchemes"] = urlSchemes }
         if let devices, !devices.isEmpty { line["devices"] = devices }
+        if let expires { line["expires"] = expires }
         return line
     }
 
@@ -83,7 +88,10 @@ public struct BuildDescription: Sendable {
                                            variant: (info["BuildVariant"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Alpha",
                                            commit: Self.commit(commit), executableUUID: AppleBundle.executable(bundle).flatMap(executableUUID) ?? "",
                                            size: data.count, sha256: sha256(data), icon: nil, urlSchemes: schemes)
-        if platform == "ios" { description.devices = devices(ofApp: bundle) }
+        if platform == "ios" {
+            description.devices = devices(ofApp: bundle)
+            description.expires = expires(ofApp: bundle)
+        }
         if writesIcon, platform == "macos", let png = icon(of: bundle, info: info) {
             let iconName = assetName(app: app, version: version, platform: "icon", ext: "png")
             let iconPath = ((path as NSString).deletingLastPathComponent as NSString).appendingPathComponent(iconName)
@@ -99,6 +107,19 @@ public struct BuildDescription: Sendable {
         guard let data = FileManager.default.contents(atPath: profile), let info = AppleProfile.plist(data),
               let devices = info["ProvisionedDevices"] as? [String], !devices.isEmpty else { return nil }
         return devices.map { sha256(Data($0.uppercased().utf8)) }.sorted()
+    }
+
+    /// When an iPhone app's signing ends, as `expires` says it. The certificate that signed it is the one of its
+    /// profile's (DeveloperCertificates) that its executable's signature carries, whole; nil where none is there.
+    static func expires(ofApp bundle: String) -> String? {
+        let profile = (bundle as NSString).appendingPathComponent("embedded.mobileprovision")
+        guard let data = FileManager.default.contents(atPath: profile), let info = AppleProfile.plist(data),
+              let profileEnd = info["ExpirationDate"] as? Date,
+              let executable = AppleBundle.executable(bundle).flatMap({ FileManager.default.contents(atPath: $0) }) else { return nil }
+        let signers = (info["DeveloperCertificates"] as? [Data] ?? []).filter { !$0.isEmpty && executable.range(of: $0) != nil }
+        let ends = signers.compactMap(CertificateDates.notAfter)
+        guard !ends.isEmpty, ends.count == signers.count else { return nil }
+        return ISO8601DateFormatter().string(from: ends.reduce(profileEnd, min))
     }
 
     /// The UUID of an executable (its LC_UUID: the arm64 slice of a fat one, else the first), upper case; nil where
