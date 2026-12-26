@@ -32,6 +32,17 @@ private let swiftTestingFailed = """
     #expect(TestsProof.counts("Compiling…\nerror: build failed") == nil)
 }
 
+/// swift_sql's Windows tests under Wine: SwiftPM's lines end in "\n", the tests' own in "\r\n".
+@Test func aWindowsLogsTotalsAreRead() {
+    let windows = "Build complete! (12.40s)\nwine: created the configuration directory '/tmp/wine'\n"
+        + xctest.replacingOccurrences(of: "\n", with: "\r\n") + "\r\n\r\n"
+    #expect(TestsProof.counts(windows)! == (12, 0))
+    #expect(TestsProof.counts(windows.replacingOccurrences(of: "with 0 failures", with: "with 2 failures"))! == (12, 2))
+    #expect(TestsProof.counts(windows + swiftTestingFailed.replacingOccurrences(of: "\n", with: "\r\n"))! == (14, 1))
+    #expect(TestsProof.counts("Test Suite 'All tests' started at 2026-11-19 07:00:00.000\r\nwine: Unhandled page fault\r\n") == nil,
+            "a run that ended early has no totals")
+}
+
 @Test func theProofIsWrittenAndZipped() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tests-proof-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: folder) }

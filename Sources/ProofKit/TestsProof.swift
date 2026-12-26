@@ -45,7 +45,8 @@ public enum TestsProof {
                 Range(match.range(at: index), in: line).map { String(line[$0]) } ?? ""
             }
         }
-        for line in log.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+        // A Windows log's lines end in "\r\n", which to Swift is one character and not "\n".
+        for line in log.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }).map(String.init) {
             if groups(suite, line) != nil {
                 closing = true
                 continue
