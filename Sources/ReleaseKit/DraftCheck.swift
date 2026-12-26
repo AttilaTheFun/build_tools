@@ -6,6 +6,9 @@ import ProofKit
 /// safari_migrator kept as tools/check_draft: what an owner publishes is what the draft holds, and nothing runs after.
 /// The rules read no network and no files, so each is tested as it is.
 public enum DraftCheck {
+    /// How a web build's file name ends, after `<App>-<version>`.
+    static let webSuffix = "-web.zip"
+
     /// What the run drafted.
     public struct Expected: Sendable {
         public enum Kind: String, Sendable {
@@ -60,6 +63,10 @@ public enum DraftCheck {
 
         /// What the signing step makes, all listed in SHA256SUMS but itself.
         var signed: Set<String> { Set(packages.map(\.file) + [icon, "builds.json"].compactMap { $0 }) }
+
+        /// A web build, which has no builds.json line (it's a site to deploy, not an app to install): checked like the
+        /// signed files where the job made one, and never asked for where it didn't.
+        var web: String { "\(Self.base(app: app, version: version))\(DraftCheck.webSuffix)" }
 
         /// Every file the draft must have.
         public var files: Set<String> { signed.union(["SHA256SUMS"]).union(kind == .release ? ["proof.zip"] : []) }
@@ -146,23 +153,32 @@ public enum DraftCheck {
         /// The downloaded SHA256SUMS' lines: a file's name to its checksum.
         public var checksums: [String: String]
         public var proof: Proof?
+        /// The downloaded web builds with an index.html at their top, by name.
+        var sites: Set<String>
 
-        init(downloaded: [String: FileFacts], signed: [String: FileFacts], builds: [Build], checksums: [String: String], proof: Proof?) {
+        init(downloaded: [String: FileFacts], signed: [String: FileFacts], builds: [Build], checksums: [String: String], proof: Proof?,
+             sites: Set<String> = []) {
             self.downloaded = downloaded
             self.signed = signed
             self.builds = builds
             self.checksums = checksums
             self.proof = proof
+            self.sites = sites
         }
 
         /// Read from the folder the draft was just downloaded into and the folder the job signed into. What can't be read
         /// is left out, and the check says so.
         public init(downloaded: URL, signed: URL) throws {
             func read(_ name: String) -> Data? { try? Data(contentsOf: downloaded.appendingPathComponent(name)) }
-            self.init(downloaded: try DraftCheck.facts(downloaded), signed: try DraftCheck.facts(signed),
+            let facts = try DraftCheck.facts(downloaded)
+            self.init(downloaded: facts, signed: try DraftCheck.facts(signed),
                       builds: read("builds.json").flatMap { try? JSONDecoder().decode([Build].self, from: $0) } ?? [],
                       checksums: DraftCheck.checksums(read("SHA256SUMS").map { String(decoding: $0, as: UTF8.self) } ?? ""),
-                      proof: read("proof.zip").flatMap { try? zipEntry("proof.json", in: $0) }.flatMap { try? JSONDecoder().decode(Proof.self, from: $0) })
+                      proof: read("proof.zip").flatMap { try? zipEntry("proof.json", in: $0) }.flatMap { try? JSONDecoder().decode(Proof.self, from: $0) },
+                      sites: Set(facts.keys.filter { name in
+                          name.hasSuffix(DraftCheck.webSuffix)
+                              && read(name).flatMap { try? zipEntry("index.html", in: $0) }?.isEmpty == false
+                      }))
         }
     }
 
@@ -186,8 +202,11 @@ public enum DraftCheck {
 
         let names = draft.assets.map(\.name)
         require(Set(names).count == names.count, "two of its files share a name")
-        for name in expected.files.subtracting(names).sorted() { problems.append("\(name) is missing") }
-        for name in Set(names).subtracting(expected.files).subtracting(expected.optionalFiles).sorted() {
+        // A web build, where the job made one or the draft has one: then both must.
+        let web = found.signed[expected.web] != nil || names.contains(expected.web) ? [expected.web] : []
+        let signed = expected.signed.union(web), files = expected.files.union(web)
+        for name in files.subtracting(names).sorted() { problems.append("\(name) is missing") }
+        for name in Set(names).subtracting(files).subtracting(expected.optionalFiles).sorted() {
             problems.append("\(name) isn't expected")
         }
 
@@ -202,15 +221,19 @@ public enum DraftCheck {
         }
 
         // Byte for byte what the job signed.
-        require(Set(found.signed.keys) == expected.signed.union(["SHA256SUMS"]),
+        require(Set(found.signed.keys) == signed.union(["SHA256SUMS"]),
                 "the job signed \(found.signed.keys.sorted().joined(separator: ", ")), not what was expected")
         for (name, file) in found.signed.sorted(by: { $0.key < $1.key }) {
             if let downloaded = found.downloaded[name] { require(downloaded == file, "\(name) on the draft isn't the file the job signed") }
         }
 
-        require(Set(found.checksums.keys) == expected.signed, "SHA256SUMS lists \(found.checksums.keys.sorted().joined(separator: ", "))")
+        require(Set(found.checksums.keys) == signed, "SHA256SUMS lists \(found.checksums.keys.sorted().joined(separator: ", "))")
         for (name, checksum) in found.checksums.sorted(by: { $0.key < $1.key }) {
             if let file = found.downloaded[name] { require(checksum == file.sha256, "\(name)'s checksum in SHA256SUMS is wrong") }
+        }
+
+        for name in web where found.downloaded[name] != nil {
+            require(found.sites.contains(name), "\(name) has no index.html at its top")
         }
 
         problems += buildProblems(found, expected: expected)

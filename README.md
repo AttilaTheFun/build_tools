@@ -124,7 +124,10 @@ draft_release.sh and attach_release.sh. It talks to GitHub's REST API itself (no
   is what people get.
   - `--package` (repeatable) is each package the app has: `ios.ipa`, `macos.zip`, `macos.dmg`, `android.apk`. The draft
     must hold those, `builds.json`, `SHA256SUMS`, a Mac app's icon (with `macos.zip`) and, for a release, `proof.zip`
-    (`proof-diff.json` may be missing: a warning), and nothing else.
+    (`proof-diff.json` may be missing: a warning), and nothing else but a web build.
+  - A web build, `<App>-<version>-web.zip`, needs no option: where the job made one the draft must hold it, the same file,
+    in SHA256SUMS, with an `index.html` at its top and no `builds.json` line. A job that made none isn't asked for it, so
+    one that always should looks for the file itself.
   - `--signed` is the folder `sign` wrote and `attach` sent; `--downloaded` the draft's files, just downloaded (`gh release
     download v<version> -D <folder>`). Each file is compared with the signed one, with GitHub's own checksum, with
     SHA256SUMS and with its `builds.json` line (Production, this version, commit and bundle id), and the proof must be of
