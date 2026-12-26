@@ -1,17 +1,17 @@
 import Foundation
 
 /// A PNG decoded to RGBA rows: 8 bits a channel; grey, grey and alpha, RGB, RGBA or a palette; not interlaced.
-struct PNG {
-    struct Unreadable: Error, CustomStringConvertible {
-        let description: String
+public struct PNG {
+    public struct Unreadable: Error, CustomStringConvertible {
+        public let description: String
     }
 
-    let width: Int
-    let height: Int
+    public let width: Int
+    public let height: Int
     /// Each row's RGBA bytes.
-    let rows: [[UInt8]]
+    public let rows: [[UInt8]]
 
-    init(_ data: Data) throws {
+    public init(_ data: Data) throws {
         let bytes = [UInt8](data)
         guard bytes.count >= 8, bytes[0..<8] == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] else { throw Unreadable(description: "not a PNG") }
         func u32(_ at: Int) -> Int { Int(bytes[at]) << 24 | Int(bytes[at + 1]) << 16 | Int(bytes[at + 2]) << 8 | Int(bytes[at + 3]) }
