@@ -21,6 +21,9 @@ private func problems(_ found: Findings, expected: DraftCheck.Expected, proposed
 
 private let commit = "a405353d57ac7f859b90fc1ab27654a85eb96c0b"
 
+/// The web build's name.
+private let site = "Overcast-0.41.1-web.zip"
+
 private func expected(_ kind: DraftCheck.Expected.Kind = .release) -> DraftCheck.Expected {
     try! DraftCheck.Expected(app: "Overcast", bundleID: "com.example.Overcast", version: "0.41.1", commit: commit, kind: kind,
                   packages: ["ios.ipa", "macos.zip", "macos.dmg"])
@@ -156,6 +159,52 @@ struct DraftCheckTests {
         #expect(problems(found, expected: expected(.prerelease), proposed: false) == ["Overcast-0.41.1-ios-alpha.ipa isn't expected"])
     }
 
+    @Test("A web build passes where the job made one, listed with the rest", arguments: [DraftCheck.Expected.Kind.prerelease, .release])
+    func web(kind: DraftCheck.Expected.Kind) async throws {
+        let found = complete(kind).withWeb(site)
+        #expect(problems(found, expected: expected(kind), proposed: false) == [])
+        let said = try await OneRelease(found.draft).check(found, kind: kind, propose: kind == .release)
+        #expect(said.contains("  \(site) (9 bytes)"))
+    }
+
+    @Test("One thing wrong with a web build is one thing said", arguments: [
+        Fault(says: "\(site) has no index.html at its top") { $0.files.sites = [] },
+        Fault(says: "\(site) is missing") { found in
+            found.draft.assets.removeAll { $0.name == site }
+            found.files.downloaded[site] = nil
+        },
+        Fault(says: "\(site) on the draft isn't the file the job signed") { $0.files.signed[site]!.size = 1 },
+        Fault(says: "\(site)'s checksum in SHA256SUMS is wrong") { $0.files.checksums[site] = "0" },
+        Fault(says: "\(site) wasn't uploaded by CI (someone)") { $0.asset(site) { $0.uploader?.login = "someone" } },
+        Fault(says: "builds.json lists Overcast-0.41.1-ios.ipa, Overcast-0.41.1-macos.dmg, Overcast-0.41.1-macos.zip, \(site)") {
+            var line = $0.files.builds[0]
+            line.file = site
+            $0.files.builds.append(line)
+        },
+    ])
+    func webFaults(fault: Fault) {
+        var found = complete().withWeb(site)
+        fault.change(&found)
+        #expect(problems(found, expected: expected(), proposed: false) == [fault.says])
+    }
+
+    @Test("A web build the job didn't make fails")
+    func webFromElsewhere() {
+        var found = complete().withWeb(site)
+        found.files.signed[site] = nil
+        found.files.checksums[site] = nil
+        let said = problems(found, expected: expected(), proposed: false)
+        #expect(said.count == 2 && said[0].hasPrefix("the job signed ") && said[1].hasPrefix("SHA256SUMS lists "))
+    }
+
+    @Test("A file it doesn't know fails still, beside a web build", arguments: [
+        "Overcast-0.41.0-web.zip", "Other-0.41.1-web.zip", "Overcast-0.41.1-web-alpha.zip", "Overcast-0.41.1-web.tar.gz", "notes.txt",
+    ])
+    func unknown(name: String) {
+        let found = complete().withWeb(site).with(name)
+        #expect(problems(found, expected: expected(), proposed: false).contains("\(name) isn't expected"))
+    }
+
     @Test("sha256sum's lines are read")
     func sums() {
         #expect(DraftCheck.checksums("ab  one.zip\ncd *two.ipa\n\nbad\n") == ["one.zip": "ab", "two.ipa": "cd"])
@@ -163,6 +212,24 @@ struct DraftCheckTests {
 }
 
 private extension Findings {
+    /// With one more file that the job made and the draft has.
+    func with(_ name: String) -> Findings {
+        var found = self
+        let file = DraftCheck.FileFacts(size: 9, sha256: String(repeating: "9", count: 64))
+        found.files.downloaded[name] = file
+        found.files.signed[name] = file
+        found.files.checksums[name] = file.sha256
+        found.draft.assets.append(.init(name: name, size: file.size, state: "uploaded", digest: "sha256:\(file.sha256)",
+                                        uploader: .init(login: "github-actions[bot]")))
+        return found
+    }
+
+    func withWeb(_ name: String) -> Findings {
+        var found = with(name)
+        found.files.sites = [name]
+        return found
+    }
+
     mutating func asset(_ name: String, _ change: (inout DraftCheck.Draft.Asset) -> Void) {
         change(&draft.assets[draft.assets.firstIndex { $0.name == name }!])
     }
@@ -202,6 +269,21 @@ func packagesItDoesntKnowAreRefused(_ packages: [String]) {
     #expect(files.builds.map(\.file) == ["a"])
     #expect(files.checksums == ["a": "ab"])
     #expect(files.proof?.items.first?.result == "passed")
+}
+
+@Test func aWebBuildsIndexIsLookedForAtItsTop() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("draft-check-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let downloaded = root.appendingPathComponent("draft"), top = root.appendingPathComponent("top"), inside = root.appendingPathComponent("inside")
+    for folder in [downloaded, top, inside.appendingPathComponent("site")] {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+    try Data("<html>".utf8).write(to: top.appendingPathComponent("index.html"))
+    try Data("<html>".utf8).write(to: inside.appendingPathComponent("site/index.html"))
+    try ZipWriter.zip(folder: top.path).write(to: downloaded.appendingPathComponent("A-1.0.1-web.zip"))
+    try ZipWriter.zip(folder: inside.path).write(to: downloaded.appendingPathComponent("B-1.0.1-web.zip"))
+    try Data("not a zip".utf8).write(to: downloaded.appendingPathComponent("C-1.0.1-web.zip"))
+    #expect(try DraftCheck.Files(downloaded: downloaded, signed: top).sites == ["A-1.0.1-web.zip"])
 }
 
 /// One release on GitHub: what a PATCH says changes it, and the answers a test asks for go wrong.
