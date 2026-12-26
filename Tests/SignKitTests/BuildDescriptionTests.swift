@@ -162,3 +162,57 @@ private let uuidText = "10111213-1415-1617-1819-1A1B1C1D1E1F"
     #expect(read.compactMap { $0["file"] as? String }.sorted() == ["Lab-1.0.0-ios-alpha.ipa", "Lab-1.0.0-ios.ipa"])
     #expect(Set(read.compactMap { $0["variant"] as? String }) == ["Alpha", "Production"])
 }
+
+/// Two self-signed certificates made for these tests (CN=Example, their keys thrown away): one whose end is a UTCTime,
+/// one whose end is past 2049, a GeneralizedTime.
+private let soonCertificate = Data(base64Encoded: "MIIBeDCCAR+gAwIBAgIUERkWhjCm5LRe0H5Nr+vZeUQqysQwCgYIKoZIzj0EAwIwEjEQMA4GA1UEAwwHRXhhbXBsZTAeFw0yNjEyMjYxMDA3MTZaFw0yNzEyMjYxMDA3MTZaMBIxEDAOBgNVBAMMB0V4YW1wbGUwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARIrZcYPnm4Emf0VG3L6IFHMay0vNeAErIQGehXn9yikACpyuwpOwUeyZkTJpcahDIqNDpMfh+G/UrW15tJVY7Eo1MwUTAdBgNVHQ4EFgQUJOpv8VbMVlIAYj7rwnHjElnULQEwHwYDVR0jBBgwFoAUJOpv8VbMVlIAYj7rwnHjElnULQEwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiAViV2UuT/E6NBzDm1GAvSd5g0Ey6avjyox1RdSyggqLgIgZvW0TIor0R0ksCNTASrI69s4bqxFhIrwoThhlbqZ4OY=")!
+private let soonEnd = "2027-12-26T10:07:16Z"
+private let lateCertificate = Data(base64Encoded: "MIIBejCCASGgAwIBAgIUUznxcEpAqCPVA1mqoD6qu6/q2XMwCgYIKoZIzj0EAwIwEjEQMA4GA1UEAwwHRXhhbXBsZTAgFw0yNjEyMjYxMDA3MTZaGA8yMDU3MDIwNjEwMDcxNlowEjEQMA4GA1UEAwwHRXhhbXBsZTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABM7w75aUtPfay2oE/OEg0PUbuzwxgTHEivO4iqpM/fkwUflErXgfa1wdPHgMn58KX/BKVhkXyJfhLUaMCWS0MBKjUzBRMB0GA1UdDgQWBBS3lFtHgE2hKKZ+4U88DiOsqX8XUTAfBgNVHSMEGDAWgBS3lFtHgE2hKKZ+4U88DiOsqX8XUTAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0cAMEQCIFEz0yUSV0ZjWgMySuICY45V25lx+3kHTrCJeDz+fzPbAiASVmTh8qDimLnb7JoxVhACDDHnRKMQb/DP7u/EkwbBFw==")!
+private let lateEnd = "2057-02-06T10:07:16Z"
+
+@Test func aCertificatesEndIsRead() {
+    let format = ISO8601DateFormatter()
+    #expect(CertificateDates.notAfter(soonCertificate).map(format.string) == soonEnd)
+    #expect(CertificateDates.notAfter(lateCertificate).map(format.string) == lateEnd)
+    #expect(CertificateDates.notAfter(Data()) == nil)
+    #expect(CertificateDates.notAfter(Data("not a certificate".utf8)) == nil)
+    for length in [1, 4, 40, 90] { #expect(CertificateDates.notAfter(soonCertificate.prefix(length)) == nil, "cut short") }
+}
+
+/// An iPhone app's line says when its signing ends (shireworks#746): the earlier of its profile's end and that of the
+/// certificate that signed it, never another of the profile's certificates.
+@Test func anIPhoneAppsLineSaysWhenItsSigningEnds() throws {
+    let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("Lab-\(UUID().uuidString).app").path
+    try FileManager.default.createDirectory(atPath: bundle, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: bundle) }
+    func write(_ data: Data, _ name: String) throws { try data.write(to: URL(fileURLWithPath: bundle + "/" + name)) }
+    func profile(ends: String) throws {
+        let end = try #require(ISO8601DateFormatter().date(from: ends))
+        try write(try PropertyListSerialization.data(fromPropertyList: ["ExpirationDate": end, "DeveloperCertificates": [soonCertificate, lateCertificate]] as [String: Any],
+                                                     format: .xml, options: 0), "embedded.mobileprovision")
+    }
+    try write(try PropertyListSerialization.data(fromPropertyList: ["CFBundleExecutable": "Lab"], format: .xml, options: 0), "Info.plist")
+    // Signed with the one ending first.
+    try write(Data("code".utf8) + soonCertificate + Data("more".utf8), "Lab")
+    try profile(ends: "2040-01-01T00:00:00Z")
+    #expect(BuildDescription.expires(ofApp: bundle) == soonEnd)
+    // Its profile ending first.
+    try profile(ends: "2026-06-01T00:00:00Z")
+    #expect(BuildDescription.expires(ofApp: bundle) == "2026-06-01T00:00:00Z")
+    // Signed with the other: the profile's first certificate, ending sooner, didn't sign it.
+    try write(Data("code".utf8) + lateCertificate, "Lab")
+    try profile(ends: "2040-01-01T00:00:00Z")
+    #expect(BuildDescription.expires(ofApp: bundle) == "2040-01-01T00:00:00Z")
+    // Signed with none of them, or no profile: nothing said.
+    try write(Data("code".utf8), "Lab")
+    #expect(BuildDescription.expires(ofApp: bundle) == nil)
+    try FileManager.default.removeItem(atPath: bundle + "/embedded.mobileprovision")
+    #expect(BuildDescription.expires(ofApp: bundle) == nil)
+
+    var description = BuildDescription(file: "Lab-1-ios.ipa", bundleID: "com.example.Lab", app: "Lab", platform: "ios", version: "1",
+                                       buildNumber: "1", variant: "Production", commit: "", executableUUID: "", size: 1, sha256: "x",
+                                       icon: nil, urlSchemes: [])
+    #expect(description.object["expires"] == nil)
+    description.expires = soonEnd
+    #expect(description.object["expires"] as? String == soonEnd)
+}
