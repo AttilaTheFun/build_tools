@@ -217,7 +217,8 @@ Three jobs (Logan, 2026-12-12: one pre-merge, one post-merge and one release job
 platform in one runner), each on Nimbus' `ci` runner (local/ci: Linux, and macOS in juicebox, AttilaTheFun/juicebox):
 
 - `pr` (`.github/workflows/pr.yml`): a pull request's build and tests on Linux and on macOS. A fork's pull request
-  runs on GitHub's runner instead, Linux alone (in Swift's image by digest): it reaches no Nimbus runner.
+  has no CI: it reaches no Nimbus runner, and GitHub counts its skipped `pr` as passed. So nobody merges one directly: a
+  branch of this repository carries it, and that branch's `pr` must be green.
 - `main` (`main.yml`): the same for each commit on main.
 - `release` (`release.yml`, by hand with a version): the tests on Linux and on macOS made the release's proof, and a
   draft release with it, which Logan releases in Reviews.
