@@ -23,6 +23,9 @@ let package = Package(
         // A step that needs macOS itself, from a CI job on a Nimbus runner: a leased macOS VM, the folder copied in, a
         // command run in its desktop session, results copied back, the lease released however the step ends.
         .executable(name: "mac-vm", targets: ["mac-vm"]),
+        // An app's icon as Xcode draws it on a Mac, in an app built in juicebox: rendered once on a Mac, put in before
+        // the app is signed.
+        .executable(name: "icons", targets: ["icons"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.5.0"),
@@ -86,6 +89,13 @@ let package = Package(
             name: "mac-vm",
             dependencies: ["MacVMKit", .product(name: "ArgumentParser", package: "swift-argument-parser")]),
         .testTarget(name: "MacVMKitTests", dependencies: ["MacVMKit"]),
+        .target(
+            name: "IconKit",
+            dependencies: ["CZlib", "ProofKit", "SignKit", .product(name: "Crypto", package: "swift-crypto")]),
+        .executableTarget(
+            name: "icons",
+            dependencies: ["IconKit", .product(name: "ArgumentParser", package: "swift-argument-parser")]),
+        .testTarget(name: "IconKitTests", dependencies: ["IconKit"]),
     ],
     swiftLanguageModes: [.v6]
 )

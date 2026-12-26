@@ -195,14 +195,39 @@ mac-vm --env ISOMER_PROOF=1 --out out/review --out out/junit.xml -- tools/ci/pro
 - A signal stops the tool's own `ssh` or `tar` before the lease is released. One that lands during `nimbus job lease`
   itself leaves that lease to end with its time.
 
+## icons
+
+An app's Icon Composer icon exactly as Xcode draws it on a Mac, in an app built in juicebox. Xcode draws such an icon on
+the GPU, and juicebox's is emulated: a pixel here and there comes out a level or two off. So Xcode draws the icon once on
+a Mac, its images are kept in the repository beside the icon's sources (`<App>.icon/Flattened`, in
+[rules_applecross](https://github.com/apple-cross-toolchain/rules_applecross)' format), and each release build puts them in.
+
+- `icons render <App>.icon…`, on a Mac with Xcode (a Nimbus VM through `mac-vm`; never juicebox): compiles the icon with
+  Xcode's actool and writes `Flattened`: a PNG for each image Xcode drew, and `index.json`, which names the sources'
+  digest and the Xcode. Again after any change to the icon, and for each new Xcode. What rules_applecross'
+  tools/icon_flattened.py writes, byte for byte.
+- `icons put --icon <App>.icon --actool <actool> [--catalog <Assets.xcassets>]… [--codesign "<command>"] <package>…`, on
+  Linux, after the build and before `sign`: compiles the icon again with those images, by rules_applecross' actool, for
+  what each package's app (.ipa, or a .zip of one app) says of itself (its platform, oldest system and devices), and puts
+  the result into the package: `Assets.car`, an iPhone app's loose PNGs, a Mac app's `.icns`. Every other entry of the
+  archive stays as it was.
+  - The app's other asset catalogs, if it has some, are compiled into the same `Assets.car`: name each with `--catalog`.
+  - `--codesign "juicebox-ci run --root -- codesign"` seals the app again, ad hoc, for one that isn't signed after (an
+    iPhone app for the simulator).
+  - Refused, the package left as it was: the icon's sources changed after its images were rendered; the images are another
+    Xcode's than the one the app was built with; an image is missing; or anything but the icon's pixels differs from what
+    Xcode made in the build (what actool makes up anew on each run aside: the images' random names, the order of the
+    appearances).
+
 ## Pinned tools
 
-`sign` runs the repository's own pinned tools, never one it downloads. These are the versions it's tested with
+`sign` and `icons` run the repository's own pinned tools, never one they download. These are the versions they're tested with
 (SHA-256 of each release asset):
 
 | Tool | Release | linux aarch64 | linux x86_64 |
 | --- | --- | --- | --- |
 | rcodesign | apple-platform-rs `apple-codesign/0.29.0`, `apple-codesign-0.29.0-<arch>-unknown-linux-musl.tar.gz` | `4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f` | `dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002` |
+| actool | rules_applecross `ported-tools-0.0.142`, `actool-linux-<arch>.tar.zst` | `dfd28f7a337491cd24fc99735930ce9c37f90548a2e7296d8cb9ea7c77cb8751` | `672e682ef356bcd4ba2458f2b1feebda463cef57229110001c64dd58e4ce2997` |
 | dmg | rules_applecross `ported-tools-0.0.92`, `dmg-linux-<arch>.tar.zst` | `e902f3beb581aee24796084d2e2284241e35540a95230e01f5c1899ee61c4d52` | `67ee77b978b2b7b0875c9201bb9b09e5a5f716a49450bc53c804a7e2db4866b9` |
 
 Its dependencies are version ranges (swift-crypto 3.10 up to 6, argument-parser and subprocess from their pinned
