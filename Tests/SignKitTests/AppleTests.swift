@@ -609,6 +609,59 @@ private func profileXML(team: String, bundle: String) -> String {
     #expect(!said.joined().contains("com.example.shared"))
 }
 
+/// A whole `sign apple` of a Mac app with its disk image, rcodesign and dmg played by scripts: the app has its own ticket
+/// before the image is made of it, so that a copy taken out of the image opens on a Mac that's offline (Isomer 0.84.1's didn't).
+@Test(.enabled(if: ["zip", "unzip", "tar", "openssl"].allSatisfy { Tool.find($0) != nil }))
+func aDiskImageHoldsTheAppWithItsOwnTicket() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("build-tools-image-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let keys = root.appendingPathComponent("keys"), log = root.appendingPathComponent("log").path
+    try FileManager.default.createDirectory(at: keys, withIntermediateDirectories: true)
+    func script(_ name: String, _ body: String) throws -> String {
+        let path = root.appendingPathComponent(name).path
+        try Data("#!/bin/sh\nfor last; do :; done\n\(body)\n".utf8).write(to: URL(fileURLWithPath: path))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+        return path
+    }
+    let rcodesign = try script("rcodesign", """
+        [ "$1" = print-signature-info ] && exit 1
+        case "$1" in
+          notary-submit) echo "created submission ID: 6c4c1e2a-1b2c-4d3e-8f90-0123456789ab";;
+          notary-wait) echo "poll state after 0s: Accepted"; echo "$1" >> '\(log)'; exit 0;;
+          staple) [ -d "$last" ] && echo ticket > "$last/Contents/CodeResources";;
+        esac
+        echo "$1 $(basename "$last")" >> '\(log)'
+        """)
+    let dmg = try script("dmg", """
+        while [ "$1" != --srcfolder ]; do shift; done
+        echo "image, ticket: $(cat "$2/Mac.app/Contents/CodeResources")" >> '\(log)'
+        echo image > "$last"
+        """)
+    let openssl = try #require(Tool.find("openssl")), zip = try #require(Tool.find("zip"))
+    let pem = root.appendingPathComponent("key.pem").path, crt = root.appendingPathComponent("crt.pem").path
+    let certified = try await openssl.run(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=Test", "-keyout", pem, "-out", crt])
+    #expect(certified.ok)
+    let exported = try await openssl.run(["pkcs12", "-export", "-inkey", pem, "-in", crt, "-passout", "pass:word",
+                                          "-out", keys.appendingPathComponent("apple-developer-id-p12").path])
+    #expect(exported.ok)
+    for (name, value) in [("apple-developer-id-password", "word"), ("apple-notary-key-id", "k"), ("apple-notary-issuer", "i"),
+                          ("apple-notary-key", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")] {
+        try Data(value.utf8).write(to: keys.appendingPathComponent(name))
+    }
+    try makeBundle(root.appendingPathComponent("Mac.app"), id: "com.example.Mac", mac: true)
+    let package = root.appendingPathComponent("Mac.zip").path, out = root.appendingPathComponent("out").path
+    let zipped = try await zip.run(["-qry", package, "Mac.app"], in: root.path)
+    #expect(zipped.ok)
+
+    let signer = try AppleSigner(rcodesign: rcodesign, dmg: dmg, ipaKinds: [.development], variant: nil, app: nil)
+    let made = try await signer.sign([package], out: out, keys: .folder(keys.path))
+    let steps = try String(contentsOfFile: log, encoding: .utf8).split(separator: "\n").map(String.init)
+    let image = try #require(made.last { $0.path.hasSuffix(".dmg") }), name = (image.path as NSString).lastPathComponent
+    #expect(made.count == 2 && steps.first?.hasPrefix("sign ") == true)
+    #expect(steps.drop { $0.hasPrefix("sign ") } == ["notary-submit Mac.app", "notary-wait", "staple Mac.app", "image, ticket: ticket",
+                                                     "sign \(name)", "notary-submit \(name)", "notary-wait", "staple \(name)"])
+}
+
 /// A notarization whose wait dropped a request is waited out by its submission's id, not failed (Visor's release run
 /// 49199107717); one Apple refused, or never made, fails at once.
 @Suite struct NotarizationRetries {
@@ -661,32 +714,6 @@ private func profileXML(team: String, bundle: String) -> String {
         #expect(said.count == 3 && said[0].hasPrefix("== Lab.dmg: sent to Apple in 0.") && said[1].hasPrefix("== Lab.dmg: approved by Apple after")
                 && said[2].hasPrefix("== Lab.dmg: stapled in"))
         #expect(Stopwatch.words(.milliseconds(420)) == "0.4 s" && Stopwatch.words(.milliseconds(41_300)) == "41 s")
-    }
-
-    /// An app notarized in its disk image is stapled with no round of its own; its ticket may come a little late.
-    @Test func anAppIsStapledFromItsDiskImagesNotarization() async throws {
-        var made: [[String]] = [], said: [String] = [], pauses: [Duration] = []
-        try await AppleSigner.staple("/tmp/Lab.app", key: "k", run: { arguments in
-            made.append(arguments)
-            return result(made.count == 2, "ticket lookup failed")
-        }, pause: { pauses.append($0) }, log: { said.append($0) })
-        #expect(made == [["staple", "/tmp/Lab.app"], ["staple", "/tmp/Lab.app"]] && pauses == [.seconds(5)])
-        #expect(said.count == 1 && said[0].hasSuffix("from its disk image's notarization"))
-    }
-
-    /// With no ticket found it's notarized by itself, and the log says so.
-    @Test func anAppWithNoTicketFromItsDiskImageIsNotarizedItself() async throws {
-        var made: [String] = [], said: [String] = []
-        try await AppleSigner.staple("/tmp/Lab.app", key: "k", run: { arguments in
-            made.append(arguments[0])
-            switch arguments[0] {
-            case "notary-submit": return result(true, "created submission ID: \(id)")
-            case "notary-wait": return result(true, "poll state after 33s: Accepted")
-            default: return result(made.contains("notary-wait"), "ticket lookup failed")
-            }
-        }, pause: { _ in }, log: { said.append($0) })
-        #expect(made == ["staple", "staple", "staple", "staple", "notary-submit", "notary-wait", "staple"])
-        #expect(said.first?.hasPrefix("::warning::Lab.app: no ticket of its own") == true)
     }
 
     /// `notary-wait` ends well on a refusal too: its last poll is what counts.
