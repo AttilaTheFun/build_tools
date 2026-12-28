@@ -45,7 +45,8 @@ tool ends.
     embedded and its entitlements made the profile's when there's one for it, notarized and stapled; with `--dmg
     <dmg>`, its disk image beside it (the app and an Applications link), signed, notarized and stapled too. The
     app goes to Apple first and its image after, so the app in the image carries its own ticket: without one, an app
-    copied out of the image doesn't open the first time on a Mac that's offline. A Mac app
+    copied out of an image mounted with `hdiutil attach` is refused on a Mac that's offline (one copied out of an
+    image opened with a double-click isn't). A Mac app
     asking for an entitlement only a profile allows (keychain groups, push, a `group.*` app group), with no profile
     for it, is refused: macOS would kill it at launch, and notarizing doesn't catch that.
   - `--mac-kind development`: a Mac app's .zip signed with the Apple Development identity and its Mac development
