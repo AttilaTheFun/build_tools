@@ -274,8 +274,9 @@ public struct AppleSigner: Sendable {
                                    work: work, forNotarization: macKind.notarized)
                 say("== \(apps[0]): signed\(macKind.notarized ? "" : " (development)") in \(watch.lap())")
                 let info = AppleBundle.info(appPath) ?? [:]
-                // Before the disk image is made, so that the app in it carries its own ticket: the image's covers the image
-                // alone, and an app copied out of it without one doesn't open the first time on a Mac that's offline.
+                // Before the disk image is made, so that the app in it carries its own ticket. An image opened as a double-click
+                // does needs none: offline, the app copied out of it opens. One mounted with `hdiutil attach` does: there, an
+                // app without its own ticket was refused offline.
                 if macKind.notarized {
                     try await notarize(appPath, key: file("notary.json"))
                     say("== \(apps[0]): signed, notarized, stapled")

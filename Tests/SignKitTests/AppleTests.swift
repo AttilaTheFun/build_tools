@@ -610,7 +610,7 @@ private func profileXML(team: String, bundle: String) -> String {
 }
 
 /// A whole `sign apple` of a Mac app with its disk image, rcodesign and dmg played by scripts: the app has its own ticket
-/// before the image is made of it, so that a copy taken out of the image opens on a Mac that's offline (Isomer 0.84.1's didn't).
+/// before the image is made of it, so that a copy opens on a Mac that's offline even out of an image `hdiutil attach` mounted.
 @Test(.enabled(if: ["zip", "unzip", "tar", "openssl"].allSatisfy { Tool.find($0) != nil }))
 func aDiskImageHoldsTheAppWithItsOwnTicket() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("build-tools-image-\(UUID().uuidString)")
