@@ -227,9 +227,9 @@ must find the same compilers, headers and libraries in the other (the CI image).
 
 - `image-layer record --name <layer> --output /usr/share/image-layer/files.txt`, the last step of the layer's recipe:
   every file under `/usr`, `/etc` and `/opt` (or each `--folder`) with its mode, owner and SHA-256, and dpkg's packages
-  with their versions, as text.
+  with their versions, and which clang, gcc, ld, swift and so on PATH finds first, as text.
 - `image-layer check --layer /usr/share/image-layer/files.txt --exceptions <file>`, the last step of the recipe of each
-  image made on it. It fails when a file of the layer is gone or changed, and when one was added where compilers,
+  image made on it. It fails when a file of the layer is gone or changed, when PATH finds another compiler, and when a file was added where compilers,
   linkers, pkg-config or the shell look by themselves (`/usr/include`, `/usr/lib`, `/usr/bin`, `/usr/local/bin` …).
   Additions elsewhere, such as `/opt`, are only counted.
 

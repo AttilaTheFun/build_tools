@@ -16,8 +16,8 @@ public struct LayerCheck: Sendable {
     /// What is worth knowing, and fails nothing.
     public var notes: [String] = []
 
-    public init(layer: LayerRecord, files: [LayerFile], packages: [String: String], exceptions: LayerExceptions,
-                packageFiles: (String) throws -> Set<String>) throws {
+    public init(layer: LayerRecord, files: [LayerFile], packages: [String: String], programs: [String: String] = [:],
+                exceptions: LayerExceptions, packageFiles: (String) throws -> Set<String>) throws {
         let before = Dictionary(layer.files.map { ($0.path, $0) }) { $1 }
         let now = Dictionary(files.map { ($0.path, $0) }) { $1 }
         let patterns = exceptions.entries.enumerated().filter { $1.pattern.hasPrefix("/") }
@@ -47,6 +47,10 @@ public struct LayerCheck: Sendable {
             guard file.kind != .folder else { continue }
             guard Self.searched.contains(where: { file.path.hasPrefix($0 + "/") }) else { elsewhere += 1; continue }
             if !excused(file.path, added: true) { failures.append("\(file.path) isn't in the shared layer") }
+        }
+
+        for (name, path) in layer.programs.sorted(by: { $0.key < $1.key }) where programs[name] != path {
+            failures.append("PATH finds \(programs[name].map { "\($0) for \(name)" } ?? "no \(name)"), not \(path)")
         }
 
         // (said beside the files, which are what counts: a package's name explains a hundred of them)
