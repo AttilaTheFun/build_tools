@@ -58,7 +58,7 @@ public struct AndroidSigner: Sendable {
     }
 
     /// apksigner's `--ks-pass`: `file:<password>` (its whole first line) where the keystore has a password; `pass:`,
-    /// empty, where it has none (Isomer, 2026-12-13: isomer's and playground's keystores have none, Nimbus keeps no empty
+    /// empty, where it has none (Isomer, 2026-12-13: isomer's and shaker's keystores have none, Nimbus keeps no empty
     /// secret, and apksigner refuses an empty password file, "end of file reached"). Nothing secret goes on the command
     /// line either way. A missing file, an empty one, or one holding a line break alone is no password.
     static func keystorePassword(file password: String?) -> String {
@@ -69,7 +69,7 @@ public struct AndroidSigner: Sendable {
 
     /// Where the signed APK is made: a new folder of the temporary directory's, the owner's alone (0700), never the
     /// keys' tmpfs (SecretsFolder). An APK is no secret, and a job container's /dev/shm is 64 MB unless its job asks for
-    /// more (Isomer, 2026-11-20: the Playground's 157 MB APK filled it, "No space left on device").
+    /// more (Isomer, 2026-11-20: Shaker's 157 MB APK filled it, "No space left on device").
     static func workFolder() throws -> String {
         let work = (NSTemporaryDirectory() as NSString).appendingPathComponent("android-sign-work-\(UUID().uuidString)")
         try FileManager.default.createDirectory(atPath: work, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

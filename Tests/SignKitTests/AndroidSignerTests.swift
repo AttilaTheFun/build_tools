@@ -92,7 +92,7 @@ private let v2 = "Verifies\nVerified using v2 scheme (APK Signature Scheme v2): 
     #expect(next != work, "a new folder each signing")
 }
 
-/// A keystore without a password (isomer's and playground's; Nimbus keeps no empty secret, so its file is empty or
+/// A keystore without a password (isomer's and shaker's; Nimbus keeps no empty secret, so its file is empty or
 /// missing): apksigner gets `pass:`, empty, which it signs with, not an empty `file:`, which it refuses ("end of file
 /// reached"). One with a password gets its file.
 @Test func aKeystoreWithoutAPasswordIsSignedWithAnEmptyOne() throws {

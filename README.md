@@ -1,6 +1,6 @@
 # build_tools
 
-The build tools Logan's repositories share (isomer, playground, visor, shireworks, images): Swift executables a repository
+The build tools Logan's repositories share (isomer, shaker, visor, shireworks, images): Swift executables a repository
 takes through [rules_swift_package_manager](https://github.com/cgrindel/rules_swift_package_manager) at a tagged
 version, built from source by Bazel and cached.
 
@@ -165,7 +165,7 @@ container only. The exit status is Bazel's.
 ## mac-vm
 
 A step that needs macOS itself (an iPhone simulator, a Mac app on screen, an Xcode build), from a CI job on a Nimbus
-runner (a Linux container): what isomer's and playground's `.github/actions/mac_vm` did in bash, after Nimbus' own
+runner (a Linux container): what isomer's and shaker's `.github/actions/mac_vm` did in bash, after Nimbus' own
 `tools/ci/mac_vm_tests.sh`.
 
 ```sh
