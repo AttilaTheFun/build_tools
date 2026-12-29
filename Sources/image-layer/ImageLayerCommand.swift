@@ -14,8 +14,8 @@ struct ImageLayerCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Writes the record: the last step of the shared layer's recipe.",
             discussion: """
-            Every file under the folders with its mode, owner and SHA-256, and dpkg's packages with their versions, as \
-            text. The record itself is left out of it.
+            Every file under the folders with its mode, owner and SHA-256, and dpkg's packages with their versions, \
+            and which clang, gcc, ld, swift and so on PATH finds first, as text. The record itself is left out of it.
             """)
 
         @Option(help: "The layer's name and version, for whoever reads the record.")
@@ -27,6 +27,9 @@ struct ImageLayerCommand: AsyncParsableCommand {
         @Option(name: .customLong("folder"), help: "A folder to look at (repeated for more; without any: /usr, /etc and /opt).")
         var folders: [String] = []
 
+        @Option(help: "The PATH the image's builds have, when it isn't this program's own.")
+        var path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+
         @Option(help: "The image's root folder, when it isn't the one this runs in.")
         var root = "/"
 
@@ -36,11 +39,12 @@ struct ImageLayerCommand: AsyncParsableCommand {
                 throw ValidationError("--output and --folder are absolute paths")
             }
             let files = try await LayerScanner(root: root).files(in: folders, leavingOut: [output])
-            let record = LayerRecord(name: name, folders: folders, packages: try DebianPackages(root: root).versions(), files: files)
+            let record = LayerRecord(name: name, folders: folders, packages: try DebianPackages(root: root).versions(),
+                                     programs: ProgramSearch(path: path, root: root).found(), files: files)
             guard !files.isEmpty else { throw ImageLayerError("no files under \(folders.joined(separator: ", "))") }
-            let path = root == "/" ? output : root + output
-            try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-            try Data(record.text().utf8).write(to: URL(fileURLWithPath: path), options: .atomic)
+            let place = root == "/" ? output : root + output
+            try FileManager.default.createDirectory(atPath: (place as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try Data(record.text().utf8).write(to: URL(fileURLWithPath: place), options: .atomic)
             print("\(name): \(files.count) files and folders, \(record.packages.count) packages")
         }
     }
@@ -49,7 +53,7 @@ struct ImageLayerCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Compares this image with the record: the last step of the recipe of an image made on the layer.",
             discussion: """
-            Fails when a file of the layer is gone or changed, and when a file was added where compilers, linkers, \
+            Fails when a file of the layer is gone or changed, when PATH finds another compiler, and when a file was added where compilers, linkers, \
             pkg-config or the shell look by themselves, unless the exceptions name it with a reason. Additions elsewhere \
             (/opt, say) are only counted.
             """)
@@ -63,17 +67,19 @@ struct ImageLayerCommand: AsyncParsableCommand {
         @Option(help: "How many differences to list.")
         var show = 200
 
+        @Option(help: "The PATH the image's builds have, when it isn't this program's own.")
+        var path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+
         @Option(help: "The image's root folder, when it isn't the one this runs in.")
         var root = "/"
 
         func run() async throws {
-            let path = root == "/" ? layer : root + layer
-            let record = try LayerRecord(text: String(contentsOfFile: path, encoding: .utf8))
+            let record = try LayerRecord(text: String(contentsOfFile: root == "/" ? layer : root + layer, encoding: .utf8))
             let allowed = try exceptions.map { try LayerExceptions(text: String(contentsOfFile: $0, encoding: .utf8)) } ?? LayerExceptions()
             let packages = DebianPackages(root: root)
             let check = try LayerCheck(
                 layer: record, files: await LayerScanner(root: root).files(in: record.folders, leavingOut: [layer]),
-                packages: packages.versions(), exceptions: allowed, packageFiles: packages.files(of:))
+                packages: packages.versions(), programs: ProgramSearch(path: path, root: root).found(), exceptions: allowed, packageFiles: packages.files(of:))
             for note in check.notes { print("note: \(note)") }
             for failure in check.failures.prefix(show) { print("differs: \(failure)") }
             if check.failures.count > show { print("… and \(check.failures.count - show) more") }

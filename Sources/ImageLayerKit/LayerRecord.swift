@@ -1,20 +1,23 @@
 import Foundation
 
-/// What a layer holds: the folders looked at, each file in them, and the Debian packages with their versions. A text
-/// file in the image, one line each with tabs between its fields, so that `grep` reads it too.
+/// What a layer holds: the folders looked at, each file in them, the Debian packages with their versions, and which
+/// compiler PATH finds. A text file in the image, one line each with tabs between its fields, so that `grep` reads it too.
 public struct LayerRecord: Equatable, Sendable {
     public var name: String
     public var folders: [String]
     /// "libc6:arm64" to "2.43-2ubuntu2.8"
     public var packages: [String: String]
+    /// "clang" to "/opt/swift/usr/bin/clang": which program of a name the image's PATH finds first
+    public var programs: [String: String]
     public var files: [LayerFile]
 
     static let format = "image-layer 1"
 
-    public init(name: String, folders: [String], packages: [String: String], files: [LayerFile]) {
+    public init(name: String, folders: [String], packages: [String: String], programs: [String: String] = [:], files: [LayerFile]) {
         self.name = name
         self.folders = folders
         self.packages = packages
+        self.programs = programs
         self.files = files
     }
 
@@ -22,6 +25,7 @@ public struct LayerRecord: Equatable, Sendable {
         var lines = [Self.format, "name\t\(Self.escaped(name))"]
         lines += folders.map { "folder\t\(Self.escaped($0))" }
         lines += packages.sorted { $0.key < $1.key }.map { "package\t\($0.key)\t\($0.value)" }
+        lines += programs.sorted { $0.key < $1.key }.map { "program\t\(Self.escaped($0.key))\t\(Self.escaped($0.value))" }
         lines += files.map {
             "\($0.kind.rawValue)\t\(String($0.mode, radix: 8))\t\($0.owner):\($0.group)\t\(Self.escaped($0.path))\t\(Self.escaped($0.content))"
         }
@@ -40,6 +44,7 @@ public struct LayerRecord: Equatable, Sendable {
             case ("name", 2): name = Self.unescaped(fields[1])
             case ("folder", 2): folders.append(Self.unescaped(fields[1]))
             case ("package", 3): packages[String(fields[1])] = String(fields[2])
+            case ("program", 3): programs[Self.unescaped(fields[1])] = Self.unescaped(fields[2])
             default:
                 let ids = fields.count == 5 ? fields[2].split(separator: ":").compactMap { UInt32($0) } : []
                 guard ids.count == 2, let kind = LayerFile.Kind(rawValue: String(fields[0])), let mode = UInt32(fields[1], radix: 8) else {

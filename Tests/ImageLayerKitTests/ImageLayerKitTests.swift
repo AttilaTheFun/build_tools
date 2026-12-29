@@ -60,7 +60,7 @@ struct ImageLayerKitTests {
 
     @Test func aRecordReadsAsItWasWritten() async throws {
         let odd = LayerFile(path: "/usr/a\tb\\n\nc", kind: .link, mode: 0o777, owner: 1, group: 2, content: "to\\there")
-        let layer = LayerRecord(name: "n", folders: ["/usr"], packages: ["a:all": "1"], files: [odd])
+        let layer = LayerRecord(name: "n", folders: ["/usr"], packages: ["a:all": "1"], programs: ["cc": "/usr/bin/cc"], files: [odd])
         #expect(try LayerRecord(text: layer.text()) == layer)
         #expect(throws: ImageLayerError.self) { try LayerRecord(text: "something else\n") }
         #expect(throws: ImageLayerError.self) { try LayerRecord(text: "image-layer 1\nname\tcut short\n") }
@@ -112,6 +112,25 @@ struct ImageLayerKitTests {
         #expect(check.failures == ["/usr/bin/cc has other contents"])
         #expect(check.notes == ["the exception /usr/games/** wasn't needed"])
         await #expect(throws: ImageLayerError.self) { try await image.check(layer, exceptions: "package:none a reason") }
+    }
+
+    @Test func anotherCompilerFirstOnPathFails() async throws {
+        let image = try SmallImage()
+        defer { try? image.remove("") }
+        var layer = try await image.record()
+        let path = "/opt/visor/bin:/usr/local/bin:/usr/bin"
+        layer.programs = ProgramSearch(path: path, root: image.root).found(["cc", "c99", "ld"])
+        #expect(layer.programs == ["cc": "/usr/bin/cc", "c99": "/usr/bin/c99"])
+        // (neither a file that can't be run nor a folder is a program)
+        try image.write("/usr/local/bin/cc", "not a program")
+        try image.write("/opt/visor/bin/c99/file", "")
+        #expect(ProgramSearch(path: path, root: image.root).found(["cc", "c99"]) == layer.programs)
+
+        try image.write("/opt/visor/bin/cc", "another", mode: 0o755)
+        let check = try LayerCheck(layer: layer, files: layer.files, packages: layer.packages,
+                                   programs: ProgramSearch(path: path, root: image.root).found(["cc"]),
+                                   exceptions: LayerExceptions(), packageFiles: { _ in [] })
+        #expect(check.failures == ["PATH finds no c99, not /usr/bin/c99", "PATH finds /opt/visor/bin/cc for cc, not /usr/bin/cc"])
     }
 
     @Test func anExceptionNeedsAReason() {
