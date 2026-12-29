@@ -49,6 +49,10 @@ tool ends.
     image opened with a double-click isn't). A Mac app
     asking for an entitlement only a profile allows (keychain groups, push, a `group.*` app group), with no profile
     for it, is refused: macOS would kill it at launch, and notarizing doesn't catch that.
+  - Whatever the job's umask, every file of the app is one a Mac's other users can open: folders and executables 0755,
+    other files 0644, set before it's signed and again after signing and stapling. The finished .zip, .ipa and .dmg
+    are read again, and refused if anything in them isn't. The key files stay 0600. The .dmg is read as `dmg create
+    --format UDZO` makes it (HFS+, zlib); one that can't be read is refused.
   - `--mac-kind development`: a Mac app's .zip signed with the Apple Development identity and its Mac development
     profile (always embedded; it names the Macs the build runs on), its entitlements made the profile's, not
     notarized and with no disk image: for an entitlement Apple provisions for development and the App Store but not
