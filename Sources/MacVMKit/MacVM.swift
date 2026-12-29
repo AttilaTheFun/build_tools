@@ -114,7 +114,7 @@ public func shellQuote(_ text: String) -> String {
 /// A step that needs macOS itself, from a CI job on a Nimbus runner (a Linux container): a macOS VM leased in the job's
 /// name, renewed while it runs and released however the step ends; the folder copied in; the command run in the VM's
 /// desktop session; the paths asked for copied back. The exit status is the command's (ssh's 255 when the VM couldn't
-/// be reached). What isomer's and playground's `.github/actions/mac_vm` did in a page of bash.
+/// be reached). What isomer's and shaker's `.github/actions/mac_vm` did in a page of bash.
 public final class MacVM: Sendable {
     public let runner: any ProgramRunner
     /// Nimbus' command line (`/opt/nimbus/bin/nimbus`).
