@@ -1,6 +1,9 @@
 import CZlib
 import Foundation
 
+/// A zlib stream inflated to its `size` (a disk image's chunk).
+public func inflated(_ data: Data, size: Int) throws -> Data { try Inflate.inflate(data, expected: size) }
+
 /// zlib's inflate: a zlib stream (a PNG's IDAT) or a raw deflate one (a zip's entry).
 enum Inflate {
     struct Failed: Error, CustomStringConvertible {

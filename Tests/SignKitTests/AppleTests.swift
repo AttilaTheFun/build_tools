@@ -611,12 +611,19 @@ private func profileXML(team: String, bundle: String) -> String {
 
 /// A whole `sign apple` of a Mac app with its disk image, rcodesign and dmg played by scripts: the app has its own ticket
 /// before the image is made of it, so that a copy opens on a Mac that's offline even out of an image `hdiutil attach` mounted.
-@Test(.enabled(if: ["zip", "unzip", "tar", "openssl"].allSatisfy { Tool.find($0) != nil }))
-func aDiskImageHoldsTheAppWithItsOwnTicket() async throws {
+/// All with umask 077, as a release job guarding its keys runs it: the app is everyone's to open, the keys stay their owner's
+/// alone, and an image that came out with a closed folder is refused.
+@Test(.enabled(if: ["zip", "unzip", "tar", "openssl"].allSatisfy { Tool.find($0) != nil }), arguments: [true, false])
+func aDiskImageHoldsTheAppWithItsOwnTicket(open: Bool) async throws {
+    // The whole process's, so other tests may run with it meanwhile: none counts on another.
+    let before = umask(0o077)
+    defer { umask(before) }
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("build-tools-image-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
     let keys = root.appendingPathComponent("keys"), log = root.appendingPathComponent("log").path
+    let keyModes = root.appendingPathComponent("key-modes").path, template = root.appendingPathComponent("image").path
     try FileManager.default.createDirectory(at: keys, withIntermediateDirectories: true)
+    try diskImage(macVolume(contents: open ? 0o755 : 0o700)).write(to: URL(fileURLWithPath: template))
     func script(_ name: String, _ body: String) throws -> String {
         let path = root.appendingPathComponent(name).path
         try Data("#!/bin/sh\nfor last; do :; done\n\(body)\n".utf8).write(to: URL(fileURLWithPath: path))
@@ -628,6 +635,8 @@ func aDiskImageHoldsTheAppWithItsOwnTicket() async throws {
         case "$1" in
           notary-submit) echo "created submission ID: 6c4c1e2a-1b2c-4d3e-8f90-0123456789ab";;
           notary-wait) echo "poll state after 0s: Accepted"; echo "$1" >> '\(log)'; exit 0;;
+          sign) for each; do case "$each" in *-p12) echo "key $(ls -l "$each" | cut -c1-10)" >> '\(keyModes)';; esac; done
+            [ -d "$last" ] && mkdir -p "$last/Contents/_CodeSignature" && echo seal > "$last/Contents/_CodeSignature/CodeResources";;
           staple) [ -d "$last" ] && echo ticket > "$last/Contents/CodeResources";;
         esac
         echo "$1 $(basename "$last")" >> '\(log)'
@@ -635,7 +644,8 @@ func aDiskImageHoldsTheAppWithItsOwnTicket() async throws {
     let dmg = try script("dmg", """
         while [ "$1" != --srcfolder ]; do shift; done
         echo "image, ticket: $(cat "$2/Mac.app/Contents/CodeResources")" >> '\(log)'
-        echo image > "$last"
+        echo "closed: $(find "$2" ! -type l ! -perm -044 | wc -l | tr -d ' ')" >> '\(log)'
+        cat '\(template)' > "$last"
         """)
     let openssl = try #require(Tool.find("openssl")), zip = try #require(Tool.find("zip"))
     let pem = root.appendingPathComponent("key.pem").path, crt = root.appendingPathComponent("crt.pem").path
@@ -650,15 +660,29 @@ func aDiskImageHoldsTheAppWithItsOwnTicket() async throws {
     }
     try makeBundle(root.appendingPathComponent("Mac.app"), id: "com.example.Mac", mac: true)
     let package = root.appendingPathComponent("Mac.zip").path, out = root.appendingPathComponent("out").path
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.appendingPathComponent("Mac.app/Contents/MacOS/main").path)
     let zipped = try await zip.run(["-qry", package, "Mac.app"], in: root.path)
     #expect(zipped.ok)
 
     let signer = try AppleSigner(rcodesign: rcodesign, dmg: dmg, ipaKinds: [.development], variant: nil, app: nil)
+    guard open else {
+        let refusal = await #expect(throws: SignError.self) { try await signer.sign([package], out: out, keys: .folder(keys.path)) }
+        #expect(refusal.map { "\($0)" }?.contains("700 Mac.app/Contents") == true)
+        return
+    }
     let made = try await signer.sign([package], out: out, keys: .folder(keys.path))
+    let archive = try #require(made.first { $0.path.hasSuffix(".zip") })
+    let modes = Dictionary(uniqueKeysWithValues: try Permissions.items(ofZip: archive.path).map { ($0.path, $0.mode & 0o777) })
+    #expect(modes == ["Mac.app/": 0o755, "Mac.app/Contents/": 0o755, "Mac.app/Contents/MacOS/": 0o755, "Mac.app/Contents/MacOS/main": 0o755,
+                      "Mac.app/Contents/Info.plist": 0o644, "Mac.app/Contents/CodeResources": 0o644, "Mac.app/Contents/_CodeSignature/": 0o755,
+                      "Mac.app/Contents/_CodeSignature/CodeResources": 0o644])
+    let keysRead = Set(try String(contentsOfFile: keyModes, encoding: .utf8).split(separator: "\n"))
+    #expect(keysRead == ["key -rw-------"])
     let steps = try String(contentsOfFile: log, encoding: .utf8).split(separator: "\n").map(String.init)
     let image = try #require(made.last { $0.path.hasSuffix(".dmg") }), name = (image.path as NSString).lastPathComponent
+    #expect(steps.contains("closed: 0"))
     #expect(made.count == 2 && steps.first?.hasPrefix("sign ") == true)
-    #expect(steps.drop { $0.hasPrefix("sign ") } == ["notary-submit Mac.app", "notary-wait", "staple Mac.app", "image, ticket: ticket",
+    #expect(steps.drop { $0.hasPrefix("sign ") } == ["notary-submit Mac.app", "notary-wait", "staple Mac.app", "image, ticket: ticket", "closed: 0",
                                                      "sign \(name)", "notary-submit \(name)", "notary-wait", "staple \(name)"])
 }
 

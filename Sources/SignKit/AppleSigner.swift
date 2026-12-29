@@ -239,6 +239,8 @@ public struct AppleSigner: Sendable {
                 let apps = ((try? FileManager.default.contentsOfDirectory(atPath: payload)) ?? []).filter { $0.hasSuffix(".app") }
                 guard apps.count == 1 else { throw SignError("\(base).ipa holds \(apps.count) apps in its Payload, not one") }
                 let appPath = (payload as NSString).appendingPathComponent(apps[0])
+                // All the .ipa holds: its Payload, and what else came beside it (SwiftSupport, say).
+                try Permissions.normalize(folder)
                 // The first kind that has its identity here and a profile for every bundle.
                 var chosen: (kind: IPAKind, steps: [ApplePlan.Step])?
                 var refusals: [String] = []
@@ -254,6 +256,7 @@ public struct AppleSigner: Sendable {
                 // Stamped once its profile is chosen: `$(AppIdentifierPrefix)` is that profile's prefix (#21).
                 try stamp(appPath, info: (appPath as NSString).appendingPathComponent("Info.plist"), prefix: chosen.steps.last?.prefix)
                 try await carryOut(chosen.steps, platform: .ios, p12: file("\(chosen.kind.identity)-p12"), password: file("\(chosen.kind.identity)-password"), work: work)
+                try opened(appPath)
                 // Said once it's so (Isomer, 2026-12-13: a summary printed first read as a success above the error).
                 say("== \(base).ipa: signed (\(chosen.kind.rawValue)) in \(watch.lap())")
                 let info = AppleBundle.info(appPath) ?? [:]
@@ -261,17 +264,20 @@ public struct AppleSigner: Sendable {
                 try? FileManager.default.removeItem(atPath: target)
                 let zipped = try await zip.run(["-qry", "-X", target, "."], in: folder)
                 guard zipped.ok else { throw SignError("\(base).ipa couldn't be zipped again: \(zipped.error)") }
+                try Permissions.check(Permissions.items(ofZip: target), in: (target as NSString).lastPathComponent)
                 say("== \((target as NSString).lastPathComponent): zipped in \(watch.lap())")
                 signed.append(Signed(path: target, description: try BuildDescription.apple(package: target, app: appPath, platform: "ios", name: app, commit: commit)))
             } else {
                 let apps = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".app") }
                 guard apps.count == 1 else { throw SignError("\(base).zip holds \(apps.count) apps at its top, not one") }
                 let appPath = (folder as NSString).appendingPathComponent(apps[0])
+                try Permissions.normalize(appPath)
                 let steps = try await plan(appPath, platform: .mac, kind: macKind.profile, certificate: developerID, profiles: profiles)
                 // Stamped once its profile is chosen: `$(AppIdentifierPrefix)` is that profile's prefix (#21).
                 try stamp(appPath, info: (appPath as NSString).appendingPathComponent("Contents/Info.plist"), prefix: steps.last?.prefix)
                 try await carryOut(steps, platform: .mac, p12: file("\(macKind.identity)-p12"), password: file("\(macKind.identity)-password"),
                                    work: work, forNotarization: macKind.notarized)
+                try opened(appPath)
                 say("== \(apps[0]): signed\(macKind.notarized ? "" : " (development)") in \(watch.lap())")
                 let info = AppleBundle.info(appPath) ?? [:]
                 // Before the disk image is made, so that the app in it carries its own ticket. An image opened as a double-click
@@ -279,6 +285,8 @@ public struct AppleSigner: Sendable {
                 // app without its own ticket was refused offline.
                 if macKind.notarized {
                     try await notarize(appPath, key: file("notary.json"))
+                    // Its ticket, a file of its own.
+                    try opened(appPath)
                     say("== \(apps[0]): signed, notarized, stapled")
                 }
                 // Where the app is zipped from: with a disk image, the folder that was made of.
@@ -288,6 +296,8 @@ public struct AppleSigner: Sendable {
                     let name = info["CFBundleDisplayName"] as? String ?? info["CFBundleName"] as? String ?? base
                     let image = (work as NSString).appendingPathComponent("image-\(base)")
                     try FileManager.default.createDirectory(atPath: image, withIntermediateDirectories: false)
+                    // The volume's top, whatever the umask.
+                    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: image)
                     try FileManager.default.moveItem(atPath: appPath, toPath: (image as NSString).appendingPathComponent(apps[0]))
                     try FileManager.default.createSymbolicLink(atPath: (image as NSString).appendingPathComponent("Applications"),
                                                                withDestinationPath: "/Applications")
@@ -300,6 +310,7 @@ public struct AppleSigner: Sendable {
                     guard signing.ok else { throw SignError("rcodesign couldn't sign the disk image:\n\(signing.output)\(signing.error)") }
                     say("== \((target as NSString).lastPathComponent): made and signed in \(watch.lap())")
                     try await notarize(target, key: file("notary.json"))
+                    try Permissions.check(DiskImage.items(of: target), in: (target as NSString).lastPathComponent)
                     say("== \((target as NSString).lastPathComponent): made by dmg, signed, notarized, stapled")
                     disk = target
                     holding = image
@@ -311,6 +322,7 @@ public struct AppleSigner: Sendable {
                 try? FileManager.default.removeItem(atPath: target)
                 let zipped = try await zip.run(["-qry", "-X", target, apps[0]], in: holding)
                 guard zipped.ok else { throw SignError("\(base).zip couldn't be zipped again: \(zipped.error)") }
+                try Permissions.check(Permissions.items(ofZip: target), in: (target as NSString).lastPathComponent)
                 say("== \((target as NSString).lastPathComponent): zipped in \(watch.lap())")
                 signed.append(Signed(path: target, description: try BuildDescription.apple(package: target, app: app, platform: "macos",
                                                                                            name: self.app, commit: commit)))
@@ -392,6 +404,12 @@ public struct AppleSigner: Sendable {
         where (relative as NSString).lastPathComponent.hasPrefix("._") {
             try? FileManager.default.removeItem(atPath: (folder as NSString).appendingPathComponent(relative))
         }
+    }
+
+    /// An app signed or stapled: what that wrote given the modes the rest has, and all of it read again.
+    func opened(_ app: String) throws {
+        try Permissions.normalize(app)
+        try Permissions.check(Permissions.items(of: app), in: (app as NSString).lastPathComponent)
     }
 
     /// BuildVariant set and `additions`' Info.plist keys added (one already there with another value refused), the
