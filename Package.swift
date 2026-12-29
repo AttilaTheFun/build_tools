@@ -39,6 +39,8 @@ let package = Package(
         .target(
             name: "SignKit",
             dependencies: [
+                // zlib's inflate, for a disk image's chunks.
+                "ProofKit",
                 .product(name: "Subprocess", package: "swift-subprocess"),
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "SystemPackage", package: "swift-system", condition: .when(platforms: [.linux])),
@@ -46,7 +48,7 @@ let package = Package(
         .executableTarget(
             name: "sign",
             dependencies: ["SignKit", .product(name: "ArgumentParser", package: "swift-argument-parser")]),
-        .testTarget(name: "SignKitTests", dependencies: ["SignKit"]),
+        .testTarget(name: "SignKitTests", dependencies: ["SignKit", "ProofKit"]),
         // zlib, the system's (a PNG's pixels, a zip's entries): Linux has no Compression.
         .systemLibrary(name: "CZlib", providers: [.apt(["zlib1g-dev"]), .brew(["zlib"])]),
         .target(
