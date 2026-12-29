@@ -26,6 +26,9 @@ let package = Package(
         // An app's icon as Xcode draws it on a Mac, in an app built in juicebox: rendered once on a Mac, put in before
         // the app is signed.
         .executable(name: "icons", targets: ["icons"]),
+        // What a container image's shared layer holds, recorded in it, and the check that an image made on it still has
+        // it so.
+        .executable(name: "image-layer", targets: ["image-layer"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.5.0"),
@@ -98,6 +101,11 @@ let package = Package(
             name: "icons",
             dependencies: ["IconKit", .product(name: "ArgumentParser", package: "swift-argument-parser")]),
         .testTarget(name: "IconKitTests", dependencies: ["IconKit"]),
+        .target(name: "ImageLayerKit", dependencies: [.product(name: "Crypto", package: "swift-crypto")]),
+        .executableTarget(
+            name: "image-layer",
+            dependencies: ["ImageLayerKit", .product(name: "ArgumentParser", package: "swift-argument-parser")]),
+        .testTarget(name: "ImageLayerKitTests", dependencies: ["ImageLayerKit"]),
     ],
     swiftLanguageModes: [.v6]
 )

@@ -224,6 +224,23 @@ a Mac, its images are kept in the repository beside the icon's sources (`<App>.i
     Xcode made in the build (what actool makes up anew on each run aside: the images' random names, the order of the
     appearances).
 
+## image-layer
+
+Whether two container images made on one shared layer still agree on it: what builds in the one (an agent's container)
+must find the same compilers, headers and libraries in the other (the CI image).
+
+- `image-layer record --name <layer> --output /usr/share/image-layer/files.txt`, the last step of the layer's recipe:
+  every file under `/usr`, `/etc` and `/opt` (or each `--folder`) with its mode, owner and SHA-256, and dpkg's packages
+  with their versions, as text.
+- `image-layer check --layer /usr/share/image-layer/files.txt --exceptions <file>`, the last step of the recipe of each
+  image made on it. It fails when a file of the layer is gone or changed, and when one was added where compilers,
+  linkers, pkg-config or the shell look by themselves (`/usr/include`, `/usr/lib`, `/usr/bin`, `/usr/local/bin` …).
+  Additions elsewhere, such as `/opt`, are only counted.
+
+The exceptions are a text file beside the recipe, so that a review sees every new one: a path (`*` within a name, `**`
+for anything) or `package:<name>`, then its reason. A package's exception lets its files be added, never one of the
+layer's be replaced. An exception nothing needed is said, not failed. Extended attributes aren't compared.
+
 ## Pinned tools
 
 `sign` and `icons` run the repository's own pinned tools, never one they download. These are the versions they're tested with
